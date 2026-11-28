@@ -6,6 +6,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The README says how to tighten between two closes.** A running cell looked at repeatedly is computed at `TrustLedger.ConfidenceForLooks(looks)`; eligibility for a release is read from the last close, not from the window still filling.
+
 ## [0.21.0] - 2026-11-30
 
 ### Added

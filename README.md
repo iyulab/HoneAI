@@ -133,6 +133,13 @@ A tier earns the right to settle a slice from rechecks, not from its own confide
 2. **Lifecycle** — `TrustLifecycle.Release` moves shadow → active → stable only at a window's end,
    on every condition at once; `TrustLifecycle.Tighten` moves back at any time (a new version, a
    seen miss, agreement shown low, drift — `StalenessWatch` reads MLoop's `GET /drift`).
+   Tightening between two closes — after each judgment is recorded, say — looks at the same growing cell again
+   and again, and a test at 95 % repeated on it is not a test at 95 %. Decide how many times you will look in a
+   window, spaced evenly in rechecks, and compute the running cell at
+   `TrustLedger.ConfidenceForLooks(looks)` (`TrustLedger.Compute(..., confidence: ...)`): in a simulation, fifty
+   looks at 0.95 each tightened a tier standing exactly on the tightening bar in 21 % of windows. Releasing has no
+   such form — `Release` is a test on a closed window — so when something asks whether a tier is eligible, answer
+   from the last close (`AwaitsApproval`), not from the window that is still filling.
 3. **Rate** — `RecheckRate.Solve` derives the recheck probability a stable tier needs from what you
    promise (`TrustTargets`: agreement, detectable drop, miss limit, deadline) and the slice's traffic.
 4. **Pool** — `RecheckBudget.Allocate` shares the tier above's capacity, floors first, the largest
