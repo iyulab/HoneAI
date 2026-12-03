@@ -342,13 +342,18 @@ public sealed record MLoopDrift(
 public sealed record MLoopRollback(string ExperimentId, string? PreviousExperimentId);
 
 /// <summary>Request to score an experiment on labeled rows (MLoop <c>POST /evaluate</c>).</summary>
-/// <param name="TestDataPath">The labeled file, relative to the MLoop project.</param>
+/// <param name="TestDataPath">The labeled file, relative to the MLoop project — for a picture model, a folder of pictures (an uploaded folder dataset; MLoop 0.55 or later).</param>
 /// <param name="ExperimentId">The experiment to score; <see langword="null"/> scores the one in production.</param>
 /// <param name="Model">Target model name; <see langword="null"/> uses MLoop's default model.</param>
 /// <param name="Weight">The file's weight column (a held-out label's 1/(π · q)).</param>
 /// <param name="Against">Another experiment, or <c>production</c>, to score on the same rows and pair with it.</param>
+/// <param name="NormalClass">
+/// For an image-anomaly model: the subfolder of normal pictures, when it is not named <c>normal</c>, <c>good</c> or <c>ok</c>
+/// (MLoop 0.55 or later — an older server refuses the field, so it is sent only when set).
+/// </param>
 public sealed record MLoopEvaluationRequest(
-    string TestDataPath, string? ExperimentId = null, string? Model = null, string? Weight = null, string? Against = null);
+    string TestDataPath, string? ExperimentId = null, string? Model = null, string? Weight = null, string? Against = null,
+    string? NormalClass = null);
 
 /// <summary>How a classifier's answers fell against the labels: <see cref="Counts"/>[actual][predicted], weighted.</summary>
 /// <param name="Classes">The class names, in the model's order.</param>
@@ -394,6 +399,8 @@ public sealed record MLoopPairedComparison(
 /// <param name="Paired">The per-row comparison; <see langword="null"/> when not asked, or when the task cannot be paired.</param>
 /// <param name="NotPaired">Why a comparison that was asked for could not be paired.</param>
 /// <param name="Warnings">MLoop's warnings about the rows (overlap with the training data, a weight it ignored).</param>
+/// <param name="NormalClasses">For an image-anomaly model: the subfolders scored as normal.</param>
+/// <param name="AnomalyClasses">For an image-anomaly model: the subfolders scored as anomalous.</param>
 public sealed record MLoopEvaluation(
     string ExperimentId,
     IReadOnlyDictionary<string, double> Metrics,
@@ -401,4 +408,6 @@ public sealed record MLoopEvaluation(
     string? Against = null,
     MLoopPairedComparison? Paired = null,
     string? NotPaired = null,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<string>? NormalClasses = null,
+    IReadOnlyList<string>? AnomalyClasses = null);

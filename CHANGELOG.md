@@ -6,6 +6,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`EvaluateAsync` evaluates an image-anomaly model on a folder.** `MLoopEvaluationRequest.NormalClass` names the subfolder of normal pictures (sent only when set, so a server before MLoop 0.55 still takes the body), and `MLoopEvaluation.NormalClasses` / `AnomalyClasses` say which subfolders were scored as which. A picture model's `TestDataPath` may be a folder (MLoop 0.55 or later); the confusion counts of text and image classifiers come through `Confusion` as a table classifier's do.
+
 ### Changed
 
 - **The README says how to tighten between two closes.** A running cell looked at repeatedly is computed at `TrustLedger.ConfidenceForLooks(looks)`; eligibility for a release is read from the last close, not from the window still filling.
