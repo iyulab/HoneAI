@@ -359,8 +359,26 @@ public sealed class HttpMLoopClient : IMLoopClient
         await EnsureSuccess(response, "jobs", cancellationToken).ConfigureAwait(false);
 
         using var doc = await ReadJsonAsync(response, cancellationToken).ConfigureAwait(false);
-        var root = doc.RootElement;
+        return ParseJob(doc.RootElement, jobId);
+    }
 
+    /// <inheritdoc />
+    public async Task<MLoopJob?> CancelJobAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+
+        using var response = await _http.DeleteAsync("jobs/" + Uri.EscapeDataString(jobId), cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        // 409: the job has finished training and is deciding its promotion — it completes; the server's error says so.
+        await EnsureSuccess(response, "jobs", cancellationToken).ConfigureAwait(false);
+
+        using var doc = await ReadJsonAsync(response, cancellationToken).ConfigureAwait(false);
+        return ParseJob(doc.RootElement, jobId);
+    }
+
+    private static MLoopJob ParseJob(JsonElement root, string jobId)
+    {
         var id = root.TryGetProperty("jobId", out var j) && j.ValueKind == JsonValueKind.String ? j.GetString()! : jobId;
         var status = root.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()! : "unknown";
         var experimentId = root.TryGetProperty("experimentId", out var e) && e.ValueKind == JsonValueKind.String
@@ -379,8 +397,11 @@ public sealed class HttpMLoopClient : IMLoopClient
             ? pt.GetBoolean()
             : null;
 
+        DateTimeOffset? cancelRequestedAt = root.TryGetProperty("cancelRequestedAt", out var c) && c.ValueKind == JsonValueKind.String
+            && c.TryGetDateTimeOffset(out var at) ? at : null;
+
         return new MLoopJob(id, status, experimentId, metrics, promoted,
-            String(root, "keptInStagingReason"), String(root, "statusMessage"), warnings, portable);
+            String(root, "keptInStagingReason"), String(root, "statusMessage"), warnings, portable, cancelRequestedAt);
     }
 
     /// <inheritdoc />

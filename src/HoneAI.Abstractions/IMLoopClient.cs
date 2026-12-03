@@ -86,6 +86,14 @@ public interface IMLoopClient
     /// </summary>
     Task<MLoopJob?> GetJobAsync(string jobId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Cancel a training job (MLoop <c>DELETE /jobs/{id}</c>, 0.55 or later; admin): a queued job is cancelled at once, a running
+    /// one is asked to stop and reads <c>Cancelled</c> once it has (poll <see cref="GetJobAsync"/>) — production unchanged. Returns
+    /// the job as the server answered, or <see langword="null"/> when it is unknown; a job that already ended comes back as it is.
+    /// </summary>
+    /// <remarks>A job deciding its promotion completes: the client reports the server's 409 as an error.</remarks>
+    Task<MLoopJob?> CancelJobAsync(string jobId, CancellationToken cancellationToken = default);
+
     /// <summary>Promote an experiment to production for the given model.</summary>
     Task PromoteAsync(string model, string experimentId, CancellationToken cancellationToken = default);
 

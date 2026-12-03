@@ -399,8 +399,10 @@ public sealed class ModelLifecycle : IModelLifecycle
     private const string UnknownStatus = "unknown";
     private static bool IsUnknown(string status) => string.Equals(status, UnknownStatus, StringComparison.OrdinalIgnoreCase);
     private static bool IsCompleted(string status) => string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase);
+    // A cancelled job (MLoop 0.55+) ended too: without it the run would poll a job that will never run again.
     private static bool IsTerminal(string status)
-        => IsCompleted(status) || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase);
+        => IsCompleted(status) || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase);
 
     private static string? DescribeMetrics(IReadOnlyDictionary<string, double>? metrics)
     {

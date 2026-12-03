@@ -127,6 +127,7 @@ public class PromotionGateTests
         public Task<bool> DeleteDatasetAsync(string datasetId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ITracedPrediction<MLoopForecastResult>> ForecastAsync(MLoopForecastRequest request, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<MLoopJob> TrainAsync(MLoopTrainRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<MLoopJob?> CancelJobAsync(string jobId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<MLoopJob?> GetJobAsync(string jobId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task PromoteAsync(string model, string experimentId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<MLoopDrift> GetDriftAsync(MLoopDriftRequest request, CancellationToken ct = default) => throw new NotSupportedException();

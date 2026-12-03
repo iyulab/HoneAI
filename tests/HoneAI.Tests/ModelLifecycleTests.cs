@@ -471,6 +471,20 @@ public class ModelLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task ACancelledJob_EndsTheRun_InsteadOfBeingPolledForever()
+    {
+        var mloop = new FakeMLoop { FinalStatus = "Cancelled", StatusMessage = "Cancelled on request; production unchanged." };
+        var reviews = new InMemoryReviewStore();
+
+        var run = await Lifecycle(mloop, reviews).StartAsync(new LifecycleRequest(Train));
+
+        Assert.Equal("failed", run.Status);
+        Assert.Contains("status=Cancelled", run.Steps[^1].Detail);
+        Assert.Empty(await reviews.ListPendingAsync());
+        Assert.Null(mloop.Promoted);
+    }
+
+    [Fact]
     public async Task AFailedJob_SaysWhyItFailed()
     {
         var mloop = new FakeMLoop { FinalStatus = "failed", StatusMessage = "Label column 'y' not found" };
@@ -706,6 +720,8 @@ public class ModelLifecycleTests : IDisposable
         public bool JobUnknown { get; init; }
 
         public Action? OnPoll { get; set; }
+
+        public Task<MLoopJob?> CancelJobAsync(string jobId, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task<MLoopJob?> GetJobAsync(string jobId, CancellationToken ct = default)
         {

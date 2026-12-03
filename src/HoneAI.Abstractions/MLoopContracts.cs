@@ -238,7 +238,7 @@ public sealed record MLoopDataset(string Id, string Kind, string DataPath, int F
 
 /// <summary>Handle to an MLoop training job, including its result once completed.</summary>
 /// <param name="Id">Job identifier (poll with <see cref="IMLoopClient.GetJobAsync"/>).</param>
-/// <param name="Status">Coarse status (e.g. "queued", "running", "completed", "failed").</param>
+/// <param name="Status">Coarse status (e.g. "queued", "running", "completed", "failed", "cancelled").</param>
 /// <param name="ExperimentId">The produced experiment id, once the job has completed.</param>
 /// <param name="Metrics">Evaluation metrics by name, once the job has completed.</param>
 /// <param name="Promoted">
@@ -258,6 +258,10 @@ public sealed record MLoopDataset(string Id, string Kind, string DataPath, int F
 /// from a server that does not report it. A caller that asked for a portable model reads <see langword="true"/> as «the server took the
 /// field» and <see langword="null"/> as «a server older than MLoop 0.52, which ignores an unknown field».
 /// </param>
+/// <param name="CancelRequestedAt">
+/// When a cancellation was asked for (<see cref="IMLoopClient.CancelJobAsync"/>); a running job reads it until it stops and reads
+/// <c>Cancelled</c>. <see langword="null"/> when none was, or from a server before MLoop 0.55.
+/// </param>
 public sealed record MLoopJob(
     string Id,
     string Status,
@@ -267,7 +271,8 @@ public sealed record MLoopJob(
     string? KeptInStagingReason = null,
     string? StatusMessage = null,
     IReadOnlyList<string>? Warnings = null,
-    bool? Portable = null);
+    bool? Portable = null,
+    DateTimeOffset? CancelRequestedAt = null);
 
 /// <summary>Metadata for a production MLoop model.</summary>
 /// <param name="Model">Model name.</param>

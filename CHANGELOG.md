@@ -6,6 +6,14 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`IMLoopClient.CancelJobAsync` cancels a training job** (MLoop `DELETE /jobs/{id}`, MLoop 0.55 or later). It returns the job as the server answered — a running job keeps reading `Running`, with the new `MLoopJob.CancelRequestedAt`, until it stops and reads `Cancelled` — or `null` for an unknown job; a job already deciding its promotion completes, and the server's `409` comes back as an `MLoopClientException`. An implementation of `IMLoopClient` adds the member.
+
+### Fixed
+
+- **A model lifecycle whose training job was cancelled ends as failed** instead of polling a job that will never run again: `cancelled` is a terminal job status beside `completed` and `failed`.
+
 ### Changed
 
 - **The README says how to tighten between two closes.** A running cell looked at repeatedly is computed at `TrustLedger.ConfidenceForLooks(looks)`; eligibility for a release is read from the last close, not from the window still filling.

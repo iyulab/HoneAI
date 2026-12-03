@@ -702,6 +702,32 @@ public class HttpMLoopClientTests
     }
 
     [Fact]
+    public async Task CancelJob_SendsADelete_AndReadsTheJobAsTheServerAnswered()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.Accepted, """
+            { "jobId": "job-7", "status": "Running", "cancelRequestedAt": "2026-12-04T01:02:03Z" }
+            """));
+
+        var job = await Client(handler).CancelJobAsync("job-7");
+
+        Assert.EndsWith("/jobs/job-7", handler.LastUri);
+        Assert.Equal(HttpMethod.Delete, handler.LastMethod);
+        Assert.Equal("Running", job!.Status);
+        Assert.Equal(new DateTimeOffset(2026, 12, 4, 1, 2, 3, TimeSpan.Zero), job.CancelRequestedAt);
+    }
+
+    [Fact]
+    public async Task CancelJob_AnUnknownJobIsNull_AndAJobDecidingItsPromotionIsAnError()
+    {
+        var unknown = new StubHandler(_ => Json(HttpStatusCode.NotFound, """{ "error": "Job 'x' not found." }"""));
+        Assert.Null(await Client(unknown).CancelJobAsync("x"));
+
+        var tooLate = new StubHandler(_ => Json(HttpStatusCode.Conflict, """{ "error": "Job 'y' is deciding its promotion; it completes." }"""));
+        var refused = await Assert.ThrowsAsync<MLoopClientException>(() => Client(tooLate).CancelJobAsync("y"));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+    }
+
+    [Fact]
     public async Task Evaluate_ReadsMetricsConfusionAndThePairedComparison()
     {
         var handler = new StubHandler(_ => Json(HttpStatusCode.OK, """
@@ -890,11 +916,13 @@ public class HttpMLoopClientTests
         public HttpRequestMessage? LastRequest { get; private set; }
         public string? LastUri { get; private set; }
         public string? LastBody { get; private set; }
+        public HttpMethod? LastMethod { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             LastRequest = request;
             LastUri = request.RequestUri?.ToString();
+            LastMethod = request.Method;
             LastBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             return responder(request);
         }
