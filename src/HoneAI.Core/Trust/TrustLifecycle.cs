@@ -216,16 +216,21 @@ public static class TrustLifecycle
             return $"effective sample {window.EffectiveSampleSize:F0} is under {policy.MinimumEffectiveSample:F0}";
         if (!(window.AgreementLower >= p0 + policy.Margin))
             return $"agreement lower bound {window.AgreementLower:P1} is under {p0 + policy.Margin:P1}";
+        // L allows must-catch decisions the rechecks did not see; a miss they did see is not hidden, so a window with one is
+        // judged on the rate alone — the allowance does not release a slice the tightening would put back.
         var limit = policy.Targets.HiddenMustCatchLimit;
-        var withinAllowance = limit > 0 && window.MissesUpper is { } hidden && hidden <= limit;
+        var seenMiss = window.MissesEstimated > 0;
+        var withinAllowance = limit > 0 && !seenMiss && window.MissesUpper is { } hidden && hidden <= limit;
         if (!withinAllowance)
         {
             if (window.MissRateUpper is null)
                 return "no caught must-catch decision to bound the miss rate against";
             if (window.MissRateUpper > policy.Targets.MissLimit)
-                return limit > 0
-                    ? $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and the hidden must-catch count {window.MissesUpper:F1} is over {limit:F1}"
-                    : $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}";
+                return limit <= 0
+                    ? $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}"
+                    : seenMiss
+                        ? $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and a must-catch miss was seen — the hidden allowance ({limit:F1}) covers only misses the rechecks did not see"
+                        : $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and the hidden must-catch count {window.MissesUpper:F1} is over {limit:F1}";
         }
         if (!teacherQualified)
             return "the tier above is not qualified to teach";

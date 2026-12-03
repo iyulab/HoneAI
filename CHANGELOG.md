@@ -10,6 +10,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 - **The README says how to tighten between two closes.** A running cell looked at repeatedly is computed at `TrustLedger.ConfidenceForLooks(looks)`; eligibility for a release is read from the last close, not from the window still filling.
 
+### Fixed
+
+- **A window in which the rechecks saw a must-catch miss is no longer released on `TrustTargets.HiddenMustCatchLimit`.** The limit (L) is documented as the hidden must-catch decisions a window may have, but the release counted the seen misses in it too: with nothing caught (π = 1), one seen miss and L = 8, `TrustLifecycle.Release` moved the slice from shadow to active, and `Tighten` on the same window put it back (miss rate lower bound 100%). Such a window is now judged on the miss rate alone, and the reason says that the allowance covers only misses the rechecks did not see. Windows with no seen miss release on L as before. If you set L to tolerate seen misses as well, this changes your releases.
+
 ## [0.21.0] - 2026-11-30
 
 ### Added

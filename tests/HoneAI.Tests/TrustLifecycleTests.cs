@@ -121,6 +121,28 @@ public class TrustLifecycleTests
         Assert.Contains("miss rate upper bound", none.Reason);
     }
 
+    /// <summary>
+    /// L counts hidden must-catch decisions. A miss the rechecks saw is not hidden — a slice where none was caught
+    /// (π = 1, so every settled decision was rechecked) with one seen miss and L = 8 used to be released on L, then put
+    /// straight back by the tightening (miss rate lower bound 100%).
+    /// </summary>
+    [Fact]
+    public void ASeenMiss_IsNotReleasedOnTheHiddenAllowance_OnlyOnTheRate()
+    {
+        var allowed = Policy with { Targets = Policy.Targets with { HiddenMustCatchLimit = 8 } };
+        var seen = Cell(missUpper: 1.0, missLower: 1.0, missesEstimated: 1) with { Caught = 0, MissesUpper = 1 };
+
+        var step = TrustLifecycle.Release(SliceStanding.New("v1", Start), seen, true, V1, allowed, Later);
+
+        Assert.False(step.Moved);
+        Assert.Contains("a must-catch miss was seen", step.Reason);
+        Assert.Contains("covers only misses the rechecks did not see", step.Reason);
+
+        // The same window with nothing seen is still released on L — the allowance is unchanged for what it is for.
+        var hidden = TrustLifecycle.Release(SliceStanding.New("v1", Start), seen with { MissesEstimated = 0 }, true, V1, allowed, Later);
+        Assert.Equal(TrustState.Active, hidden.To);
+    }
+
     [Fact]
     public void ActiveBecomesStable_OnlyAfterKWindowsInARow()
     {

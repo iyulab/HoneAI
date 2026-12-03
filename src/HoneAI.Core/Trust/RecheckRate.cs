@@ -33,6 +33,12 @@ public sealed record TrustTargets
     /// must-catch decisions per window the consumer accepts there: a window whose hidden count is shown to be at most L
     /// meets the miss condition, and the recheck rate is sized to show it. Where the tier above does catch some, the
     /// larger of this and the rate's allowance m·C/(1 − m) applies.
+    /// <para>
+    /// Only hidden decisions: a window in which the rechecks saw a must-catch miss is not released on this allowance, only
+    /// on the rate — the tightening would put the slice straight back. And it is a count the consumer accepts wherever a
+    /// must-catch value is defined: a slice released on L before its must-catch values were set allows L hidden misses the
+    /// moment they are.
+    /// </para>
     /// </summary>
     public double HiddenMustCatchLimit { get; init; }
 
