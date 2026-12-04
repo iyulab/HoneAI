@@ -790,7 +790,7 @@ public class HttpMLoopClientTests
 
         Assert.NotNull(job);
         Assert.Equal("job-7", job!.Id);
-        Assert.Equal("Completed", job.Status);
+        Assert.Equal("completed", job.Status); // the contract's word, whatever case MLoop writes
         Assert.Equal("exp-003", job.ExperimentId);
         Assert.Equal(0.94, job.Metrics!["auc"]);
         Assert.Contains("jobs/job-7", handler.LastUri);
@@ -805,7 +805,7 @@ public class HttpMLoopClientTests
 
         var job = await Client(handler).GetJobAsync("job-7");
 
-        Assert.Equal("Running", job!.Status);
+        Assert.Equal("running", job!.Status);
         Assert.Null(job.ExperimentId);
         Assert.Null(job.Metrics);
     }

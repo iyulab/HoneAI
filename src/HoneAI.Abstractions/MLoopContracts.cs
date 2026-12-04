@@ -238,7 +238,7 @@ public sealed record MLoopDataset(string Id, string Kind, string DataPath, int F
 
 /// <summary>Handle to an MLoop training job, including its result once completed.</summary>
 /// <param name="Id">Job identifier (poll with <see cref="IMLoopClient.GetJobAsync"/>).</param>
-/// <param name="Status">Coarse status (e.g. "queued", "running", "completed", "failed").</param>
+/// <param name="Status">Coarse status, in lower case: "queued", "running", "completed", "failed" — or "unknown" when the server did not say.</param>
 /// <param name="ExperimentId">The produced experiment id, once the job has completed.</param>
 /// <param name="Metrics">Evaluation metrics by name, once the job has completed.</param>
 /// <param name="Promoted">

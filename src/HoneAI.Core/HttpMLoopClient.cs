@@ -362,7 +362,11 @@ public sealed class HttpMLoopClient : IMLoopClient
         var root = doc.RootElement;
 
         var id = root.TryGetProperty("jobId", out var j) && j.ValueKind == JsonValueKind.String ? j.GetString()! : jobId;
-        var status = root.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()! : "unknown";
+        // In the contract's words (lower case, as TrainAsync's "queued"): MLoop writes its enum's names ("Running", "Completed"), and a
+        // consumer waiting for "completed" as MLoopJob documents it never saw the job end.
+        var status = root.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String
+            ? s.GetString()!.ToLowerInvariant()
+            : "unknown";
         var experimentId = root.TryGetProperty("experimentId", out var e) && e.ValueKind == JsonValueKind.String
             ? e.GetString()
             : null;
