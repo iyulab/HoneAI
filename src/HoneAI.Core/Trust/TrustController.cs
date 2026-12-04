@@ -121,8 +121,9 @@ public sealed record ControllerStep(PolicySnapshot Snapshot, IReadOnlyList<Slice
 /// </summary>
 /// <remarks>
 /// <para>
-/// A release that awaits approval keeps the old standing in the snapshot; once approved, the caller
-/// commits <see cref="StandingChange.Standing"/> and issues again. Tightening is committed at once.
+/// A release that awaits approval keeps the old standing in the snapshot, and the pool is allocated for that standing; once
+/// approved, the caller commits <see cref="StandingChange.Standing"/> (<see cref="WindowCloser.ApproveAsync"/>) and the next close
+/// issues it — a snapshot patched between closes would spend rechecks the pool did not allocate. Tightening is committed at once.
 /// </para>
 /// <para>
 /// Active tiers draw at the active rate, and those rechecks come out of their pool first; stable

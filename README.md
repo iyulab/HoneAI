@@ -172,7 +172,11 @@ schedule, a command — keeps it in a file: `JsonlWindowCloseState` (beside `Jso
 what the last close and approval kept, so the next process carries on from there; `InMemoryWindowCloseState` lives as long as
 its process. The schedule, the hosting, the
 person's approval and starting a run stay yours: after a person approves a release, `ApproveAsync(outcome)` keeps the
-standing it would become (it refuses a release that is not waiting, or one whose slice has moved on since).
+standing it would become (it refuses a release that is not waiting, or one whose slice has moved on since). The approved
+standing reaches the router with the **next close's** snapshot: the close allocated the window's rechecks for the standing it
+kept, and a snapshot patched in between would spend rechecks nobody budgeted. Close at least as often as a snapshot lives
+(`IssuePolicy.HardLife`): a site whose snapshot is past its hard life fails closed, and every tier below the top goes up until
+the next close issues a new one.
 
 `WindowSlice.Caught` is a count, and a count says the tier above judged everything the tier sent up. Where it judges
 those only by sample — one queue over settled and sent-up decisions alike (`PoolItem.SentUp`, below) — declare

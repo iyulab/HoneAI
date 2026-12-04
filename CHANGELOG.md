@@ -14,6 +14,7 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Changed
 
+- **The README says when an approval reaches the router, and how often to close.** An approved release is issued by the next close's snapshot — the close allocated the window's rechecks for the standing it kept, so a snapshot patched between closes would spend rechecks nobody budgeted (`TrustController`'s remarks said "issues again", now "the next close issues it"). A site whose snapshot is past `IssuePolicy.HardLife` fails closed, so close at least as often as a snapshot lives.
 - **The README says how to tighten between two closes** — with the step above, and that eligibility for a release is read from the last close, not from the window still filling.
 
 ### Fixed
