@@ -34,6 +34,54 @@ public sealed class InMemoryWindowCloseState : IWindowCloseState
 }
 
 /// <summary>
+/// File-backed <see cref="IWindowCloseState"/>: every save appends the state as one JSON line, and the last line is the state. It
+/// outlives the process, so a host that runs once per window — a schedule, a command — closes the next window from where the last one
+/// left it, and an approval given in another process commits against the state the close kept. The file is also the history of the
+/// standings, one line per close and per approval.
+/// </summary>
+/// <remarks>
+/// A line a crash cut short is skipped, so the state is the one before it — the close that was being saved did not happen, and running
+/// it again is the recovery. One close at a time per file, as for every <see cref="IWindowCloseState"/>; saves in one process are
+/// serialized. A reference implementation: each load reads the file through.
+/// </remarks>
+public sealed class JsonlWindowCloseState : IWindowCloseState
+{
+    private readonly string _path;
+    private readonly SemaphoreSlim _lock = new(1, 1);
+
+    /// <param name="path">The JSONL file (created on the first save, with its parent directories).</param>
+    public JsonlWindowCloseState(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        _path = path;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<WindowCloseState> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        var state = WindowCloseState.Empty;
+        await foreach (var kept in JsonlFile.ReadAsync<WindowCloseState>(_path, cancellationToken).ConfigureAwait(false))
+            state = kept;
+        return state;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask SaveAsync(WindowCloseState state, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await JsonlFile.AppendAsync(_path, state, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+}
+
+/// <summary>
 /// Closes a window against the stores: reads the recheck records (and the sampled judgments of sent-up decisions, when given a
 /// store of them) of the closed window and of the stretch before it, and the plant records of the closed window, loads
 /// the state, runs <see cref="WindowClose.Run"/> and keeps the state it returns. When to call it, and what to do with the snapshot, the

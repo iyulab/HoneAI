@@ -167,7 +167,10 @@ set: it computes the ledger cell of every tier in every slice from the rechecks,
 (`TeacherPolicy` — the recall floor and the margin that keeps a teacher on the line from flipping), reads a change of a
 teacher's version from the recheck records, runs `TrustController.Close`, and asks each learning tier's
 `RetrainPolicy.Decide` with the window's drift and demotions added to its signals. `WindowCloser` reads the stores
-(`IRecheckStore`, `IPlantStore`), calls it and keeps the state (`IWindowCloseState`). The schedule, the hosting, the
+(`IRecheckStore`, `IPlantStore`), calls it and keeps the state (`IWindowCloseState`). A host that runs once per window — a
+schedule, a command — keeps it in a file: `JsonlWindowCloseState` (beside `JsonlRecheckStore` and `JsonlPlantStore`) reads back
+what the last close and approval kept, so the next process carries on from there; `InMemoryWindowCloseState` lives as long as
+its process. The schedule, the hosting, the
 person's approval and starting a run stay yours: after a person approves a release, `ApproveAsync(outcome)` keeps the
 standing it would become (it refuses a release that is not waiting, or one whose slice has moved on since).
 
