@@ -733,6 +733,35 @@ public class HttpMLoopClientTests
     }
 
     [Fact]
+    public async Task Evaluate_AnImageAnomalyFolder_NamesItsNormalClass_AndReadsWhichSubfoldersWereWhich()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.OK, """
+            { "experimentId": "exp-3", "task": "image-anomaly", "metrics": { "auroc": 0.97 },
+              "normalClasses": ["pass"], "anomalyClasses": ["crack", "scratch"] }
+            """));
+
+        var evaluation = await Client(handler).EvaluateAsync(
+            new MLoopEvaluationRequest("datasets/uploads/u1", "exp-3", NormalClass: "pass"));
+
+        Assert.Contains("\"normalClass\":\"pass\"", handler.LastBody);
+        Assert.Equal(0.97, evaluation.Metrics["auroc"]);
+        Assert.Equal(["pass"], evaluation.NormalClasses);
+        Assert.Equal(["crack", "scratch"], evaluation.AnomalyClasses);
+    }
+
+    [Fact]
+    public async Task Evaluate_SendsNoNormalClass_WhenNoneIsSet_SoAnOlderServerTakesTheBody()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.OK, """{ "experimentId": "exp-4", "metrics": { "auc": 0.9 } }"""));
+
+        var evaluation = await Client(handler).EvaluateAsync(new MLoopEvaluationRequest("eval.csv", "exp-4"));
+
+        Assert.DoesNotContain("normalClass", handler.LastBody);
+        Assert.Null(evaluation.NormalClasses);
+        Assert.Null(evaluation.AnomalyClasses);
+    }
+
+    [Fact]
     public async Task Evaluate_SaysWhyAComparisonWasNotPaired_AndRefusesASkippedEvaluation()
     {
         var notPaired = new StubHandler(_ => Json(HttpStatusCode.OK, """

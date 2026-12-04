@@ -425,6 +425,9 @@ public sealed class HttpMLoopClient : IMLoopClient
             ["weight"] = request.Weight,
             ["against"] = request.Against,
         };
+        // A server before 0.55 refuses a body field it does not know — even null — so the field goes only when set.
+        if (!string.IsNullOrWhiteSpace(request.NormalClass))
+            body["normalClass"] = request.NormalClass;
         using var response = await _http.PostAsJsonAsync("evaluate", body, JsonOptions, cancellationToken).ConfigureAwait(false);
         await EnsureSuccess(response, "evaluate", cancellationToken).ConfigureAwait(false);
         using var doc = await ReadJsonAsync(response, cancellationToken).ConfigureAwait(false);
@@ -460,7 +463,9 @@ public sealed class HttpMLoopClient : IMLoopClient
             against,
             paired,
             notPaired,
-            Strings(root, "warnings"));
+            Strings(root, "warnings"),
+            Strings(root, "normalClasses"),
+            Strings(root, "anomalyClasses"));
     }
 
     private static MLoopConfusion? ParseConfusion(JsonElement root)
