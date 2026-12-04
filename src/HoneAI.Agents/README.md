@@ -7,7 +7,7 @@ consumer supplies. The engine is **persona-neutral**: HoneAI.Agents owns the age
 tool wiring, while the persona (e.g. the MLOps autonomous-FE Orchestrator) lives in
 `HoneAI.Core.RolePersona` and is passed in as `MloopAgentOptions.SystemPrompt`.
 
-Relocated from the (now-deprecated) `mloop-agent` package as part of the HoneAI role-play ②a promotion.
+Relocated from the now-deprecated `mloop-agent` package.
 
 ## Usage
 
