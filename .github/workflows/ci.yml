@@ -104,3 +104,31 @@ jobs:
         elif grep -q "has the following vulnerable packages" vulnerability-report.txt; then
           echo "::warning::Vulnerable packages detected (Moderate or Low). See the report above."
         fi
+
+  # The loop against a real MLoop server (MLoopReferenceRunTests): a model trained by the mloop CLI, served by `mloop serve`,
+  # routed, checked in shadow, released by an approval and settling decisions itself. The other job skips that test (it needs
+  # HONEAI_MLOOP); this one installs the MLoop version HttpMLoopClient is checked against and runs it. One OS: the test exercises
+  # the HTTP contract and the trust loop, not the platform.
+  mloop-reference-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MLOOP_VERSION: 0.54.1
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Install mloop
+      run: dotnet tool install --tool-path "$RUNNER_TEMP/mloop" mloop --version "$MLOOP_VERSION"
+
+    - name: Run the reference loop
+      env:
+        HONEAI_MLOOP: ${{ runner.temp }}/mloop/mloop
+        HONEAI_MLOOP_REQUIRED: '1'   # a skip here would pass having run nothing
+      run: dotnet test tests/HoneAI.Tests --configuration Release --filter "FullyQualifiedName~MLoopReferenceRunTests"
+
