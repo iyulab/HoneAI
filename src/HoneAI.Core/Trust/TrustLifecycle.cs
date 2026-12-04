@@ -130,10 +130,16 @@ public static class TrustLifecycle
     /// <param name="signals">The tier's live signals.</param>
     /// <param name="policy">The rules.</param>
     /// <param name="now">The window's end.</param>
+    /// <param name="tightenCell">
+    /// The cell the tightening is judged on, when it is not <paramref name="window"/>: a window that was also looked at between its closes
+    /// is tightened at the confidence of all its looks (<see cref="TrustLedger.ConfidenceForLooks"/>), the close among them, while the
+    /// release test keeps its fixed-sample cell. Null judges both on <paramref name="window"/>.
+    /// </param>
     public static StandingChange Release(
-        SliceStanding standing, LedgerCell window, bool teacherQualified, LiveSignals signals, LifecyclePolicy policy, DateTimeOffset now)
+        SliceStanding standing, LedgerCell window, bool teacherQualified, LiveSignals signals, LifecyclePolicy policy, DateTimeOffset now,
+        LedgerCell? tightenCell = null)
     {
-        var tightened = Tighten(standing, window, signals, policy, now);
+        var tightened = Tighten(standing, tightenCell ?? window, signals, policy, now);
         if (tightened.Moved || tightened.Standing != standing)
             return tightened;
 

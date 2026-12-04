@@ -134,12 +134,22 @@ A tier earns the right to settle a slice from rechecks, not from its own confide
    on every condition at once; `TrustLifecycle.Tighten` moves back at any time (a new version, a
    seen miss, agreement shown low, drift — `StalenessWatch` reads MLoop's `GET /drift`).
    Tightening between two closes — after each judgment is recorded, say — looks at the same growing cell again
-   and again, and a test at 95 % repeated on it is not a test at 95 %. Decide how many times you will look in a
-   window, spaced evenly in rechecks, and compute the running cell at
-   `TrustLedger.ConfidenceForLooks(looks)` (`TrustLedger.Compute(..., confidence: ...)`): in a simulation, fifty
-   looks at 0.95 each tightened a tier standing exactly on the tightening bar in 21 % of windows. Releasing has no
-   such form — `Release` is a test on a closed window — so when something asks whether a tier is eligible, answer
-   from the last close (`AwaitsApproval`), not from the window that is still filling.
+   and again, and a test at 95 % repeated on it is not a test at 95 %: in a simulation, fifty looks at 0.95 each
+   tightened a tier standing exactly on the tightening bar in 21 % of windows. `WindowClose.Tighten` (or
+   `WindowCloser.TightenAsync` over the stores) is that look. Declare how many looks a window gets, spaced evenly in
+   rechecks (`WindowTightenInput.Looks`); each look and the close then judge at
+   `TrustLedger.ConfidenceForLooks(looks + 1)`, and the close is told the same number
+   (`WindowCloseInput.LooksBetweenCloses`). That keeps the bound-based rules (agreement shown low, miss rate shown
+   high) within the family confidence; the rules that read no bound — a seen miss on a stable tier, drift, a teacher
+   shown unqualified — act when they are seen, so looks bring them forward. So does a seen miss at recheck
+   probability 1, which is counted exactly: its miss-rate lower bound is 1/(1 + caught), and early in a window, with
+   few decisions caught, it sends the tier to shadow. The window runs from the last close, and a tier whose version
+   changed is left to the close (rechecks carry no version). A look only tightens: it commits a demotion at once, says when production
+   must be put back (once a window, judged from the standing the window began with), withdraws a release waiting for
+   approval, and returns the snapshot in force with the moved entries re-issued — same issue time and expiries — to
+   send to the sites. The close counts the window's demotion toward retraining. Releasing has no such form —
+   `Release` is a test on a closed window — so when something asks whether a tier is eligible, answer from the last
+   close (`AwaitsApproval`), not from the window that is still filling.
 3. **Rate** — `RecheckRate.Solve` derives the recheck probability a stable tier needs from what you
    promise (`TrustTargets`: agreement, detectable drop, miss limit, deadline) and the slice's traffic.
 4. **Pool** — `RecheckBudget.Allocate` shares the tier above's capacity, floors first, the largest

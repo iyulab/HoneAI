@@ -49,6 +49,12 @@ public sealed record SliceWindow(
     /// <summary>Rates of knobs other than the promise knob.</summary>
     public IReadOnlyDictionary<string, double>? OtherKnobRates { get; init; }
 
+    /// <summary>
+    /// The cell the close's tightening is judged on, when the window was also looked at between closes (<see cref="TrustLifecycle.Release"/>);
+    /// null judges it on <see cref="Window"/>.
+    /// </summary>
+    public LedgerCell? TightenWindow { get; init; }
+
     /// <summary>A person's hold on the slice (<see cref="SliceFreeze"/>); null when it is not frozen.</summary>
     public SliceFreeze? Freeze { get; init; }
 
@@ -141,7 +147,7 @@ public static class TrustController
         var judged = slices.Select(s =>
         {
             s.Freeze?.Validate();
-            var step = TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, policy.Lifecycle, now);
+            var step = TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, policy.Lifecycle, now, s.TightenWindow);
             var held = s.Freeze is not null && Loosens(s.Standing, step.Standing);
             if (held)
                 step = new StandingChange(s.Standing.State, s.Standing.State, $"{s.Freeze!.Describe()}; held: {step.Reason}", false, s.Standing);

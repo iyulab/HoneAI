@@ -82,7 +82,7 @@ public static class PolicySnapshotIssuer
         };
     }
 
-    private static PolicyEntry Entry(SliceIssue slice, IssuePolicy policy)
+    internal static PolicyEntry Entry(SliceIssue slice, IssuePolicy policy)
     {
         var (rate, setBy) = slice.Standing.State switch
         {

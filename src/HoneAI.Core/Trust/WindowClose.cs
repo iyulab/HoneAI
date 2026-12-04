@@ -120,6 +120,14 @@ public sealed record WindowCloseInput
 
     /// <summary>The confidence of the ledger cells.</summary>
     public double Confidence { get; init; } = TrustLedger.DefaultConfidence;
+
+    /// <summary>
+    /// How many times the window was declared to be looked at between its closes (<see cref="WindowClose.Tighten"/>); 0 when it is closed
+    /// only. With K looks the close is one more look at the same window — its window must start where the last close ended — and its tightening is judged at
+    /// <see cref="TrustLedger.ConfidenceForLooks"/>(K + 1, <see cref="Confidence"/>), while the release test keeps its fixed-sample cell at
+    /// <see cref="Confidence"/>. Fewer than the window's looks took is refused — the promise of the looks would not hold.
+    /// </summary>
+    public int LooksBetweenCloses { get; init; }
 }
 
 /// <summary>The recorded evidence a window's close reads.</summary>
@@ -145,6 +153,11 @@ public sealed record WindowRecords(
 /// <param name="Declined">A person said no — the same release is not put forward again until the evidence proposes a different one.</param>
 public sealed record ReleaseCall(SliceStanding From, TrustState To, bool Declined = false);
 
+/// <summary>A demotion made between two closes, kept until the next close reads it.</summary>
+/// <param name="Began">The standing the window began with — what the window's rollback is judged from, however many looks moved the slice.</param>
+/// <param name="RolledBack">A look of the window already demanded the rollback (<see cref="RollbackRule.Demands"/>); it is not demanded again.</param>
+public sealed record PendingDemotion(SliceStanding Began, bool RolledBack);
+
 /// <summary>What the driver keeps between windows — nothing else. Standings are the committed ones; a release awaiting approval is not in it until a person approves and the caller commits it.</summary>
 public sealed record WindowCloseState
 {
@@ -163,6 +176,21 @@ public sealed record WindowCloseState
     /// the slice no longer awaits a release or awaits a different one, so a release that comes back later is a new question.
     /// </summary>
     public IReadOnlyDictionary<string, ReleaseCall> Calls { get; init; } = new Dictionary<string, ReleaseCall>();
+
+    /// <summary>
+    /// The demotions made between the closes of the running window, by <see cref="Key"/>: the next close counts them in its learners'
+    /// <see cref="RetrainSignals.Demoted"/>, once, and forgets them. Empty in a state kept before there were looks between closes.
+    /// </summary>
+    public IReadOnlyDictionary<string, PendingDemotion> Demotions { get; init; } = new Dictionary<string, PendingDemotion>();
+
+    /// <summary>The end of the last close — where the running window starts; null before the first close, or in a state kept before there were looks between closes.</summary>
+    public DateTimeOffset? ClosedAt { get; init; }
+
+    /// <summary>The looks between closes the running window was declared to have (<see cref="WindowTightenInput.Looks"/>); 0 before the first.</summary>
+    public int DeclaredLooks { get; init; }
+
+    /// <summary>The looks the running window has taken.</summary>
+    public int LooksTaken { get; init; }
 
     /// <summary>The key of a tier in a slice in <see cref="Standings"/>.</summary>
     public static string Key(string tierId, string sliceKey) => tierId + "\u001f" + sliceKey;
@@ -255,7 +283,7 @@ public sealed record WindowCloseResult(
 /// is not a demotion, or every retraining would cause the next one.
 /// </para>
 /// </remarks>
-public static class WindowClose
+public static partial class WindowClose
 {
     /// <summary>Closes the window ending at <see cref="WindowCloseInput.Now"/>.</summary>
     public static WindowCloseResult Run(WindowCloseInput input, WindowRecords records, WindowCloseState state)
@@ -265,7 +293,20 @@ public static class WindowClose
         ArgumentNullException.ThrowIfNull(state);
         if (input.Window <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(input), input.Window, "The window has a length.");
+        if (input.LooksBetweenCloses < 0)
+            throw new ArgumentOutOfRangeException(nameof(input), input.LooksBetweenCloses, "Looks between closes are counted from 0.");
+        if (input.LooksBetweenCloses < state.LooksTaken)
+            throw new ArgumentException(
+                $"The window was looked at {state.LooksTaken} times between its closes (declared {state.DeclaredLooks}), and the close declares " +
+                $"{input.LooksBetweenCloses}; the close is one more look and is judged at the confidence of all of them.", nameof(input));
         var from = input.Now - input.Window;
+        if (state.LooksTaken > 0 && state.ClosedAt != from)
+            throw new ArgumentException(
+                $"The window was looked at between its closes from {state.ClosedAt:O}, the last close, and this close starts its window at {from:O}; " +
+                "the looks and the close judge one window, so the close's window starts where the last close ended.", nameof(input));
+        var tightenConfidence = input.LooksBetweenCloses > 0
+            ? TrustLedger.ConfidenceForLooks(input.LooksBetweenCloses + 1, input.Confidence)
+            : (double?)null;
 
         // The teachers: one qualification per teacher tier, from plants of the closed window at the teacher's current version.
         var teachers = new Dictionary<string, TeacherOutcome>(StringComparer.Ordinal);
@@ -298,6 +339,10 @@ public static class WindowClose
             var standing = state.Standings.GetValueOrDefault(WindowCloseState.Key(slice.TierId, slice.SliceKey)) ?? SliceStanding.New(slice.TierVersion, input.Now);
             var cell = TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, input.Confidence,
                 sentUp: slice.SentUpSampled ? records.SentUp : null);
+            var tightenCell = tightenConfidence is { } looked
+                ? TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, looked,
+                    sentUp: slice.SentUpSampled ? records.SentUp : null)
+                : null;
             var teacher = slice.TeacherTierId is { } id ? teachers[id] : null;
             var versionChanged = TeacherVersions.AnyNewVersion(
                 records.PreviousRechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))
@@ -308,6 +353,7 @@ public static class WindowClose
                 TeacherDisqualified: teacher?.Disqualified ?? false, TeacherVersionChanged: versionChanged);
             windows.Add(new SliceWindow(slice.TierId, slice.SliceKey, slice.Pool, standing, cell, teacher?.Qualified ?? true, signals, slice.Traffic)
             {
+                TightenWindow = tightenCell,
                 OtherKnobRates = slice.OtherKnobRates,
                 Freeze = slice.Freeze,
                 Selection = slice.Selection,
@@ -333,6 +379,10 @@ public static class WindowClose
             var demoted = step.Slices.Any(o => o.TierId == learner.TierId && o.Step.To < o.Step.From
                 && state.Standings.TryGetValue(WindowCloseState.Key(o.TierId, o.SliceKey), out var before)
                 && mine.Any(s => s.SliceKey == o.SliceKey && string.Equals(s.TierVersion, before.TierVersion, StringComparison.Ordinal)));
+            // A demotion between the closes counts here, at the close of its window — the look committed it, so the close sees the slice
+            // already down and would not count it.
+            demoted = demoted || mine.Any(s => state.Demotions.TryGetValue(WindowCloseState.Key(s.TierId, s.SliceKey), out var pending)
+                && string.Equals(s.TierVersion, pending.Began.TierVersion, StringComparison.Ordinal));
             var signals = learner.Signals with
             {
                 Stale = learner.Signals.Stale || mine.Any(s => s.Drifted),
@@ -357,7 +407,7 @@ public static class WindowClose
         }
 
         return new WindowCloseResult(step, [.. teachers.Values], retrains,
-            new WindowCloseState { Standings = standings, QualifiedTeachers = qualified, Calls = calls })
+            new WindowCloseState { Standings = standings, QualifiedTeachers = qualified, Calls = calls, ClosedAt = input.Now })
         { ToAsk = toAsk };
     }
 }

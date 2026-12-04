@@ -90,6 +90,46 @@ public sealed class WindowCloser
         return rejected;
     }
 
+    /// <summary>
+    /// Looks at the running window — from the last close to <see cref="WindowTightenInput.Now"/> — and tightens where
+    /// it shows it (<see cref="WindowClose.Tighten"/>), keeping the state. Send the returned snapshot, when there is one, to the sites, and keep
+    /// it as the snapshot in force for the next look.
+    /// </summary>
+    public async ValueTask<WindowTightenResult> TightenAsync(WindowTightenInput input, PolicySnapshot inForce, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(inForce);
+        if (_sentUp is null && input.Slices.FirstOrDefault(s => s.SentUpSampled) is { } unread)
+            throw new InvalidOperationException(
+                $"Tier '{unread.TierId}' in slice '{unread.SliceKey}' declares {nameof(WindowSlice.SentUpSampled)}, and this closer has no " +
+                $"{nameof(ISentUpRecheckStore)} to read the sample from.");
+        var state = await _state.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var from = state.ClosedAt
+            ?? throw new InvalidOperationException("The state records no close; a window is looked at between two closes, after the first.");
+
+        var rechecks = new List<RecheckRecord>();
+        var sentUp = new List<SentUpRecheck>();
+        foreach (var cell in input.Slices.Select(s => (s.TierId, s.SliceKey)).Distinct())
+        {
+            await foreach (var record in _rechecks.ReadAsync(cell.TierId, cell.SliceKey, from, input.Now, cancellationToken).ConfigureAwait(false))
+                rechecks.Add(record);
+            if (_sentUp is null)
+                continue;
+            await foreach (var record in _sentUp.ReadAsync(cell.TierId, cell.SliceKey, from, input.Now, cancellationToken).ConfigureAwait(false))
+                sentUp.Add(record);
+        }
+        var plants = new List<PlantRecord>();
+        foreach (var teacher in input.Slices.Where(s => s.TeacherTierId is not null).Select(s => s.TeacherTierId!).Distinct(StringComparer.Ordinal))
+        {
+            await foreach (var record in _plants.ReadAsync(teacher, from, input.Now, cancellationToken).ConfigureAwait(false))
+                plants.Add(record);
+        }
+
+        var result = WindowClose.Tighten(input, new WindowRecords(rechecks, [], plants) { SentUp = sentUp }, state, inForce);
+        await _state.SaveAsync(result.State, cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
     /// <summary>Closes the window of <paramref name="input"/> and keeps the state.</summary>
     public async ValueTask<WindowCloseResult> CloseAsync(WindowCloseInput input, CancellationToken cancellationToken = default)
     {
