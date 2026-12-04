@@ -29,8 +29,9 @@ public class ReadmeExampleNamesContractTests
     private static readonly HashSet<string> NotThisLibrary = new(StringComparer.Ordinal)
     {
         "ClassifyWithModelAsync", "ClassifyWithLlmAsync", "AskAPersonAsync",   // the reader's judges
+        "APersonApprovesAsync",                                                 // the reader's approval step
         "LogLine", "TemplateKey",                                               // the reader's input type and its property
-        "Console", "WriteLine", "StringReader",                                 // the framework
+        "Console", "WriteLine", "StringReader", "HttpClient", "BaseAddress", "Uri", // the framework
     };
 
     private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
