@@ -712,7 +712,7 @@ public class HttpMLoopClientTests
 
         Assert.EndsWith("/jobs/job-7", handler.LastUri);
         Assert.Equal(HttpMethod.Delete, handler.LastMethod);
-        Assert.Equal("Running", job!.Status);
+        Assert.Equal("running", job!.Status);   // in the contract's words, as GetJobAsync reads them
         Assert.Equal(new DateTimeOffset(2026, 12, 4, 1, 2, 3, TimeSpan.Zero), job.CancelRequestedAt);
     }
 
