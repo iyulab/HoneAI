@@ -6,6 +6,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-07
+
 ### Added
 
 - **`JsonlWindowCloseState` keeps the window-close state in a file.** Every save appends the state as one line and the last line is the state, so a host that closes a window per run — a schedule, a command — carries the standings, the teachers' qualification, the releases already asked about and the pending demotions to the next run, and an approval given in another process commits against what the close kept. Until now the only `IWindowCloseState` was in memory, and such a host started every window from an empty state. A line a crash cut short is skipped (the close that was being saved did not happen; run it again).
