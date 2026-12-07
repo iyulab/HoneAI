@@ -113,7 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      MLOOP_VERSION: 0.54.1
+      MLOOP_VERSION: 0.55.0
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
