@@ -32,7 +32,12 @@ public sealed record LabelSplit
     /// <summary>The share of decisions held out, in [0, 1).</summary>
     public required double EvaluationShare { get; init; }
 
-    /// <summary>The held-out share of particular slices, each in [0, 1); <see cref="EvaluationShare"/> for any other.</summary>
+    /// <summary>
+    /// The held-out share of particular slices, each in [0, 1); <see cref="EvaluationShare"/> for any other. A key is held out
+    /// when its hash is under its slice's share, so giving a slice a bigger share only adds that slice's keys: every other
+    /// slice keeps its assignment, and the slice's earlier held-out keys stay held out. Changing <see cref="Salt"/> is what
+    /// re-deals.
+    /// </summary>
     public IReadOnlyDictionary<string, double>? BySlice { get; init; }
 
     /// <summary>
