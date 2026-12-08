@@ -486,7 +486,8 @@ public sealed class HttpMLoopClient : IMLoopClient
             notPaired,
             Strings(root, "warnings"),
             Strings(root, "normalClasses"),
-            Strings(root, "anomalyClasses"));
+            Strings(root, "anomalyClasses"),
+            String(root, "weightColumn"));
     }
 
     private static MLoopConfusion? ParseConfusion(JsonElement root)

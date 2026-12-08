@@ -406,6 +406,8 @@ public sealed record MLoopPairedComparison(
 /// <param name="Warnings">MLoop's warnings about the rows (overlap with the training data, a weight it ignored).</param>
 /// <param name="NormalClasses">For an image-anomaly model: the subfolders scored as normal.</param>
 /// <param name="AnomalyClasses">For an image-anomaly model: the subfolders scored as anomalous.</param>
+/// <param name="WeightColumn">The column the rows were counted by — the one asked for, else the one the experiment was trained
+/// with when the file has it; <see langword="null"/> when every row counted once (MLoop's <c>weightColumn</c>).</param>
 public sealed record MLoopEvaluation(
     string ExperimentId,
     IReadOnlyDictionary<string, double> Metrics,
@@ -415,4 +417,5 @@ public sealed record MLoopEvaluation(
     string? NotPaired = null,
     IReadOnlyList<string>? Warnings = null,
     IReadOnlyList<string>? NormalClasses = null,
-    IReadOnlyList<string>? AnomalyClasses = null);
+    IReadOnlyList<string>? AnomalyClasses = null,
+    string? WeightColumn = null);

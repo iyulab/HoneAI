@@ -6,6 +6,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`MLoopEvaluation.WeightColumn`**: the column MLoop counted the rows by (`weightColumn` of `POST /evaluate`) — the one asked for, else the one the experiment was trained with when the file has it; `null` when every row counted once. A caller that asks for a weighted evaluation can see whether the weight was used instead of inferring it from the confusion totals.
+
 ## [0.22.0] - 2026-12-07
 
 ### Added

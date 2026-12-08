@@ -732,7 +732,7 @@ public class HttpMLoopClientTests
     {
         var handler = new StubHandler(_ => Json(HttpStatusCode.OK, """
             {
-              "modelName": "weld", "experimentId": "exp-4", "task": "multiclass-classification",
+              "modelName": "weld", "experimentId": "exp-4", "task": "multiclass-classification", "weightColumn": "w",
               "metrics": { "macro_accuracy": 0.81 },
               "confusion": { "classes": ["ok", "danger"], "counts": [[8, 2], [1, 9]], "total": 20 },
               "comparison": {
@@ -756,6 +756,19 @@ public class HttpMLoopClientTests
         Assert.Equal("exp-2", evaluation.Against);
         Assert.Equal(new MLoopPairedComparison("error_rate", 20, 0.15, 0.2, -0.05, -0.12, 0.02, "Indistinguishable"), evaluation.Paired);
         Assert.Equal(["2 rows overlap the training data"], evaluation.Warnings);
+        Assert.Equal("w", evaluation.WeightColumn);
+    }
+
+    [Fact]
+    public async Task Evaluate_SaysNoWeight_WhenEveryRowCountedOnce()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.OK, """
+            { "modelName": "weld", "experimentId": "exp-4", "task": "binary-classification", "metrics": { "auc": 0.9 } }
+            """));
+
+        var evaluation = await Client(handler).EvaluateAsync(new MLoopEvaluationRequest("eval.csv", "exp-4", "weld", Weight: "w"));
+
+        Assert.Null(evaluation.WeightColumn);
     }
 
     [Fact]
