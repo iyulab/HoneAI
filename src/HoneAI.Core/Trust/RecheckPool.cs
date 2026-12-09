@@ -45,6 +45,74 @@ public sealed record SessionMix
     internal IEnumerable<(PoolPurpose Purpose, double Share)> Shares =>
         [(PoolPurpose.Plant, PlantShare), (PoolPurpose.Repeat, RepeatShare), (PoolPurpose.SecondOpinion, SecondOpinionShare)];
 
+    /// <summary>
+    /// One session of <paramref name="count"/> items: the mixed-in shares taken from <paramref name="mixIns"/>, the rest from
+    /// <paramref name="reals"/> — the decision of <see cref="RecheckPool.PresentAsync"/> without a pool, for a caller that keeps its own
+    /// queue of questions. How many of each purpose is the share of <paramref name="count"/> (a purpose with fewer candidates gives
+    /// its place to reals); which candidates, and which places in the session the mixed-in items take, are fixed by
+    /// <paramref name="sessionKey"/> and the candidate's id alone — never by what the item holds, so a planted item cannot be told
+    /// from its place or its kind. <paramref name="reals"/> keep the caller's order (its priorities) in the places left to them.
+    /// The same arguments deal the same session.
+    /// </summary>
+    /// <param name="sessionKey">The session's key — a reviewer's pseudonymous key and whatever the caller wants a new deal for.</param>
+    /// <param name="count">How many items the session shows.</param>
+    /// <param name="reals">The caller's own questions, in its order; the first ones fill the places the mix leaves.</param>
+    /// <param name="mixIns">The candidates of each mixed-in purpose (<see cref="PoolPurpose.Plant"/>, <see cref="PoolPurpose.Repeat"/>,
+    /// <see cref="PoolPurpose.SecondOpinion"/>) the caller has already found eligible for this reviewer; an absent purpose has none.</param>
+    /// <exception cref="ArgumentException">A <see cref="PoolPurpose.Recheck"/> key in <paramref name="mixIns"/>, or an id given twice in one list.</exception>
+    public IReadOnlyList<SessionSlot> Deal(
+        string sessionKey, int count, IReadOnlyList<string> reals, IReadOnlyDictionary<PoolPurpose, IReadOnlyList<string>>? mixIns = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        ArgumentNullException.ThrowIfNull(reals);
+        Validate();
+        Distinct(reals, nameof(reals));
+        if (mixIns is not null)
+        {
+            if (mixIns.ContainsKey(PoolPurpose.Recheck))
+                throw new ArgumentException("Rechecks are the caller's own questions (reals), not a mixed-in purpose.", nameof(mixIns));
+            foreach (var list in mixIns.Values)
+                Distinct(list, nameof(mixIns));
+        }
+
+        var chosen = new List<SessionSlot>();
+        foreach (var (purpose, share) in Shares)
+        {
+            if (mixIns is null || !mixIns.TryGetValue(purpose, out var candidates))
+                continue;
+            chosen.AddRange(candidates
+                .OrderBy(id => Order(sessionKey, purpose, id))
+                .Take((int)Math.Round(count * share, MidpointRounding.AwayFromZero))
+                .Select(id => new SessionSlot(id, purpose)));
+        }
+        var taken = reals.Take(Math.Max(0, count - chosen.Count)).Select(id => new SessionSlot(id, PoolPurpose.Recheck)).ToList();
+
+        // The places: every chosen item ranked by its number; the mixed-in ones keep theirs, the reals fill the rest in order.
+        var pattern = chosen.Concat(taken).OrderBy(slot => Order(sessionKey, slot.Purpose, slot.Id)).Take(count).ToList();
+        var nextReal = 0;
+        return [.. pattern.Select(slot => slot.Purpose == PoolPurpose.Recheck ? taken[nextReal++] : slot)];
+    }
+
+    // A number fixed by the session, the purpose and the id: an order nothing about the item can sway.
+    internal static ulong Order(string sessionKey, PoolPurpose purpose, string id)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(sessionKey + "\n" + purpose + "\n" + id), hash);
+        return BinaryPrimitives.ReadUInt64BigEndian(hash);
+    }
+
+    private static void Distinct(IReadOnlyList<string> ids, string name)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(id, name);
+            if (!seen.Add(id))
+                throw new ArgumentException($"'{id}' is given twice.", name);
+        }
+    }
+
     internal void Validate()
     {
         if (Shares.Any(s => !(s.Share >= 0)) || !(PlantShare + RepeatShare + SecondOpinionShare < 1))
@@ -53,6 +121,9 @@ public sealed record SessionMix
             throw new InvalidOperationException("MinimumRepeatGap is not negative.");
     }
 }
+
+/// <summary>One place of a dealt session (<see cref="SessionMix.Deal"/>): the id the caller gave and why it is shown.</summary>
+public sealed record SessionSlot(string Id, PoolPurpose Purpose);
 
 /// <summary>What a closed window of the pool gives the ledger.</summary>
 /// <param name="Closed">
@@ -163,27 +234,28 @@ public static class RecheckPool
                 rechecks.Add((item, own));
         }
 
-        var chosen = new List<(PoolItem Item, PoolPurpose Purpose)>();
-        foreach (var (purpose, share) in mix.Shares)
-        {
-            chosen.AddRange(candidates[purpose]
-                .OrderBy(i => Order(i, purpose, sessionKey))
-                .Take((int)Math.Round(count * share, MidpointRounding.AwayFromZero))
-                .Select(i => (i, purpose)));
-        }
-        chosen.AddRange(rechecks
+        // The pool's items under one id each — tier and decision, as the order has always been keyed.
+        static string Id(PoolItem item) => item.TierId + "\n" + item.DecisionId;
+        var byId = new Dictionary<(PoolPurpose, string), PoolItem>();
+        foreach (var (purpose, list) in candidates)
+            foreach (var item in list)
+                byId[(purpose, Id(item))] = item;
+        // The reviewer's own unexpired holds first, then the rest in the session's order.
+        var reals = rechecks
             .OrderByDescending(x => x.Own)
-            .ThenBy(x => Order(x.Item, PoolPurpose.Recheck, sessionKey))
-            .Take(Math.Max(0, count - chosen.Count))
-            .Select(x => (x.Item, PoolPurpose.Recheck)));
-
-        foreach (var (item, purpose) in chosen.Where(c => c.Purpose == PoolPurpose.Recheck))
-            await store.LeaseAsync(new PoolLease(item.DecisionId, item.TierId, reviewerKey, now + hold), cancellationToken).ConfigureAwait(false);
-        return chosen
-            .OrderBy(c => Order(c.Item, c.Purpose, sessionKey))
-            .Take(count)
-            .Select(c => new PoolPresentation(c.Item.DecisionId, c.Item.TierId, c.Item.SliceKey, c.Item.InputRef, c.Purpose))
+            .ThenBy(x => SessionMix.Order(sessionKey, PoolPurpose.Recheck, Id(x.Item)))
+            .Select(x => x.Item)
             .ToList();
+        foreach (var item in reals)
+            byId[(PoolPurpose.Recheck, Id(item))] = item;
+
+        var dealt = mix.Deal(sessionKey, count, [.. reals.Select(Id)],
+            candidates.ToDictionary(c => c.Key, c => (IReadOnlyList<string>)[.. c.Value.Select(Id)]));
+        var shown = dealt.Select(slot => (Item: byId[(slot.Purpose, slot.Id)], slot.Purpose)).ToList();
+
+        foreach (var (item, _) in shown.Where(c => c.Purpose == PoolPurpose.Recheck))
+            await store.LeaseAsync(new PoolLease(item.DecisionId, item.TierId, reviewerKey, now + hold), cancellationToken).ConfigureAwait(false);
+        return [.. shown.Select(c => new PoolPresentation(c.Item.DecisionId, c.Item.TierId, c.Item.SliceKey, c.Item.InputRef, c.Purpose))];
     }
 
     /// <summary>
@@ -266,12 +338,4 @@ public static class RecheckPool
         CheckedByVersion = response.CheckedByVersion,
         Blind = true,
     };
-
-    // A number fixed by the decision, the purpose and the session: an order nothing about the item can sway.
-    private static ulong Order(PoolItem item, PoolPurpose purpose, string sessionKey)
-    {
-        Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(sessionKey + "\n" + purpose + "\n" + item.TierId + "\n" + item.DecisionId), hash);
-        return BinaryPrimitives.ReadUInt64BigEndian(hash);
-    }
 }

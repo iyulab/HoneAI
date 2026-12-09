@@ -8,7 +8,13 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- **`SessionMix.Deal`**: a judging session's mix decided without a pool, for a caller that keeps its own queue of questions — given the session key, its size, the caller's questions in its order and the eligible candidates of each mixed-in purpose (plants, repeats, second opinions), it answers which item takes each place (`SessionSlot`). The shares are counts of the session; which candidates, and the places they take, follow from the key and the candidate's id alone, so a planted item cannot be told from its place; the questions keep the caller's order. `RecheckPool.PresentAsync` deals its sessions through it.
+
 - **`MLoopEvaluation.WeightColumn`**: the column MLoop counted the rows by (`weightColumn` of `POST /evaluate`) — the one asked for, else the one the experiment was trained with when the file has it; `null` when every row counted once. A caller that asks for a weighted evaluation can see whether the weight was used instead of inferring it from the confusion totals.
+
+### Changed
+
+- **`RecheckPool.PresentAsync` shows the reviewer's own held rechecks first among the rechecks** — the places of planted items, repeats and second opinions are as before; the rechecks fill the remaining places in the order they were chosen (own holds, then the session's order), where before every item was ordered by the session alone.
 
 ## [0.22.0] - 2026-12-07
 
