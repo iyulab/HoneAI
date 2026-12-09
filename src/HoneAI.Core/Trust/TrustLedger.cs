@@ -116,6 +116,10 @@ public static class TrustLedger
                 throw new ArgumentException(
                     $"Recheck of decision '{r.DecisionId}' has probability {r.Probability}; a recheck is drawn at a probability in (0, 1].",
                     nameof(records));
+            if (r.Count < 1)
+                throw new ArgumentException(
+                    $"Recheck record '{r.DecisionId}' has count {r.Count}; a record stands for one recheck or more.",
+                    nameof(records));
         }
 
         List<SentUpRecheck>? sentUpWindow = null;
@@ -138,9 +142,10 @@ public static class TrustLedger
         }
 
         var answered = window.Where(r => r.Outcome != RecheckOutcome.UpperFailed).ToList();
-        var failed = window.Count - answered.Count;
+        var failed = Copies(window) - Copies(answered);
 
-        double Weight(RecheckRecord r) => 1.0 / r.Probability;
+        // A record of k stands for k rechecks: its weight is k copies of 1/π.
+        double Weight(RecheckRecord r) => r.Count / r.Probability;
         var answeredWeight = answered.Sum(Weight);
         var agreedWeight = answered.Where(r => r.Outcome == RecheckOutcome.Agreed).Sum(Weight);
         var failedWeight = window.Where(r => r.Outcome == RecheckOutcome.UpperFailed).Sum(Weight);
@@ -163,7 +168,7 @@ public static class TrustLedger
         double? missRateUpper = null, missesUpperCount = null;
         if (window.Count > 0)
         {
-            var seen = misses.Count + failed;
+            var seen = Copies(misses) + failed;
             var smallestPi = window.Min(r => r.Probability);
             var missesUpper = BinomialCountUpperBound(seen, smallestPi, 1 - confidence);
             missesUpperCount = missesUpper;
@@ -174,7 +179,7 @@ public static class TrustLedger
         double? missRateLower = null;
         if (missRate is not null)
         {
-            var missesLower = misses.Count == 0 ? 0 : BinomialCountLowerBound(misses.Count, misses.Max(r => r.Probability), 1 - confidence);
+            var missesLower = misses.Count == 0 ? 0 : BinomialCountLowerBound(Copies(misses), misses.Max(r => r.Probability), 1 - confidence);
             missRateLower = missesLower + caught > 0 ? Math.Min(missesLower / (missesLower + caught), missRate.Value) : 0;
         }
 
@@ -194,7 +199,7 @@ public static class TrustLedger
             else
             {
                 var (low, high) = SampledMissBounds(
-                    misses.Count, confirmed.Count, failed, sentUpWindow.Count(r => r.UpperFailed),
+                    Copies(misses), confirmed.Count, failed, sentUpWindow.Count(r => r.UpperFailed),
                     probabilities.Min(), probabilities.Max(), 1 - confidence);
                 missRateUpper = missRate is { } point ? Math.Max(high, point) : high;
                 missRateLower = missRate is { } p ? Math.Min(low, p) : null;
@@ -207,9 +212,9 @@ public static class TrustLedger
             SliceKey = sliceKey,
             WindowStart = from,
             WindowEnd = to,
-            Rechecks = window.Count,
+            Rechecks = Copies(window),
             UpperFailures = failed,
-            EffectiveSampleSize = EffectiveSize(answered.Select(Weight)),
+            EffectiveSampleSize = EffectiveSize(answered.Select(r => (1.0 / r.Probability, r.Count))),
             Agreement = agreement,
             AgreementLower = lower,
             AgreementUpper = upper,
@@ -263,6 +268,10 @@ public static class TrustLedger
         var subsample = new List<RecheckRecord>();
         foreach (var r in records)
         {
+            if (r.Count != 1)
+                throw new ArgumentException(
+                    $"Recheck record '{r.DecisionId}' stands for {r.Count} rechecks; a knob's sub-sample draws each decision by its own id, so it takes records of one.",
+                    nameof(records));
             if (r.KnobRates is null || r.SnapshotVersion is null || !r.KnobRates.TryGetValue(knob, out var rate) || rate <= 0)
                 continue;
             rate = Math.Min(rate, 1.0);
@@ -292,7 +301,7 @@ public static class TrustLedger
                      .OrderByDescending(r => r.DecidedAt))
         {
             start = r.DecidedAt;
-            covered += 1.0 / r.Probability;
+            covered += r.Count / r.Probability;
             if (covered >= decisions)
                 break;
         }
@@ -306,7 +315,7 @@ public static class TrustLedger
     public static double? ConfidenceRankAuc(IEnumerable<RecheckRecord> answered)
         => RankAuc(answered
             .Where(r => r.Confidence is { } c && !double.IsNaN(c) && r.Outcome != RecheckOutcome.UpperFailed)
-            .Select(r => (-r.Confidence!.Value, 1.0 / r.Probability, r.Outcome == RecheckOutcome.Disagreed)));
+            .Select(r => (-r.Confidence!.Value, r.Count / r.Probability, r.Outcome == RecheckOutcome.Disagreed)));
 
     /// <summary>
     /// Weighted Mann–Whitney over scored observations: the probability that a disagreed one scores
@@ -360,9 +369,9 @@ public static class TrustLedger
         foreach (var r in records)
         {
             var w = 1.0 / r.Probability;
-            sum += w;
-            sumSquares += w * w;
-            hit += w * outcome(r);
+            sum += r.Count * w;
+            sumSquares += r.Count * w * w;
+            hit += r.Count * w * outcome(r);
         }
         var kish = sum * sum / sumSquares;
         var p = hit / sum;
@@ -371,7 +380,7 @@ public static class TrustLedger
         {
             var w = 1.0 / r.Probability;
             var d = outcome(r) - p;
-            residual += w * w * d * d;
+            residual += r.Count * w * w * d * d;
         }
         if (residual <= 0)
             return kish;
@@ -390,6 +399,21 @@ public static class TrustLedger
         }
         return sumSquares == 0 ? 0 : sum * sum / sumSquares;
     }
+
+    // Kish's size over weights each repeated a number of times — a counted recheck record without its copies.
+    private static double EffectiveSize(IEnumerable<(double Weight, int Copies)> weights)
+    {
+        double sum = 0, sumSquares = 0;
+        foreach (var (w, k) in weights)
+        {
+            sum += k * w;
+            sumSquares += k * w * w;
+        }
+        return sumSquares == 0 ? 0 : sum * sum / sumSquares;
+    }
+
+    // The rechecks the records stand for.
+    private static int Copies(IEnumerable<RecheckRecord> records) => records.Sum(r => r.Count);
 
     /// <summary>Wilson score interval for a proportion <paramref name="p"/> observed over <paramref name="n"/> (possibly fractional) trials.</summary>
     public static (double Lower, double Upper) Wilson(double p, double n, double z)

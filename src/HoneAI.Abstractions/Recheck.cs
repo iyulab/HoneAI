@@ -82,6 +82,14 @@ public sealed record RecheckRecord
 
     /// <summary>The checker did not see the settled answer. A recheck is blind by default.</summary>
     public bool Blind { get; init; } = true;
+
+    /// <summary>
+    /// How many rechecks alike in every other field this record stands for — 1 by default. A ledger reads a record of
+    /// <c>k</c> exactly as <c>k</c> separate records, so a consumer with thousands of identical rechecks (same π, same
+    /// outcome) need not hold each one. <see cref="DecisionId"/> then names the group, not a decision. Paths that place a
+    /// recheck by its own decision id — a knob's sub-sample, a selection fit's held-out half — refuse a record of more than one.
+    /// </summary>
+    public int Count { get; init; } = 1;
 }
 
 /// <summary>

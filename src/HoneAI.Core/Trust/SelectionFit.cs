@@ -46,7 +46,14 @@ public static class SelectionFit
         ArgumentNullException.ThrowIfNull(decided);
         options ??= new SelectionFitOptions();
 
-        var observed = rechecks
+        var all = rechecks.ToList();
+        // The validity check holds rechecks out by their decision id; k decisions under one id would all fall on one side.
+        if (all.FirstOrDefault(r => r.Count != 1) is { } counted)
+            throw new ArgumentException(
+                $"Recheck record '{counted.DecisionId}' stands for {counted.Count} rechecks; a selection fit holds rechecks out by their own decision id, so it takes records of one.",
+                nameof(rechecks));
+
+        var observed = all
             .Where(r => r.Outcome != RecheckOutcome.UpperFailed && r.Risk is { } risk && !double.IsNaN(risk) && r.Probability > 0)
             .Select(r => new Observation(r.DecisionId, r.Risk!.Value, 1.0 / r.Probability, r.Outcome == RecheckOutcome.Disagreed))
             .ToList();
