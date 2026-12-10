@@ -79,6 +79,19 @@ public sealed record LifecycleRun(string RunId, string Status, IReadOnlyList<Lif
     /// <summary>The experiment in production that the run's promotion replaced; null for the first model, or before promotion.</summary>
     public string? ReplacedExperimentId { get; init; }
 
+    /// <summary>
+    /// The input contract production was trained under when the run's promotion replaced it (<see cref="MLoopModelInfo.InputContract"/>);
+    /// null when it had none, or before promotion.
+    /// </summary>
+    public string? ReplacedInputContract { get; init; }
+
+    /// <summary>
+    /// The promotion changed the input contract production answers under — the run trained under
+    /// <see cref="MLoopTrainRequest.InputContract"/> another one than <see cref="ReplacedInputContract"/>. From the promotion on, rows must
+    /// be prepared the new way (MLoop refuses rows named under the old one); a rollback puts the old contract back with the old model.
+    /// </summary>
+    public bool MigratesInputContract { get; init; }
+
     /// <summary>The experiment's metrics on MLoop's held-out rows, once training completed.</summary>
     public IReadOnlyDictionary<string, double>? Metrics { get; init; }
 

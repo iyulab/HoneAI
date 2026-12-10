@@ -39,7 +39,7 @@ public sealed class HttpMLoopClient : IMLoopClient
         // MLoop /predict takes an array of feature rows; we send the single row.
         var rows = new[] { request.Features };
         var experiment = ExperimentOf(request.Experiment);
-        var uri = "predict" + PredictQuery(request.Model, experiment);
+        var uri = "predict" + PredictQuery(request.Model, experiment, inputContract: ContractOf(request.InputContract));
 
         using var response = await _http.PostAsJsonAsync(uri, rows, JsonOptions, cancellationToken)
             .ConfigureAwait(false);
@@ -71,7 +71,7 @@ public sealed class HttpMLoopClient : IMLoopClient
         var experiment = ExperimentOf(request.Experiment);
         if (request.ScoreThreshold is { } threshold && !(threshold > 0 && threshold <= 1))
             throw new ArgumentOutOfRangeException(nameof(request), threshold, "ScoreThreshold must be above 0 and at most 1.");
-        using var response = await _http.PostAsJsonAsync("predict" + PredictQuery(request.Model, experiment, request.ScoreThreshold), ImagesBody(request.Images), JsonOptions, cancellationToken)
+        using var response = await _http.PostAsJsonAsync("predict" + PredictQuery(request.Model, experiment, request.ScoreThreshold, ContractOf(request.InputContract)), ImagesBody(request.Images), JsonOptions, cancellationToken)
             .ConfigureAwait(false);
         await EnsureSuccess(response, "predict", cancellationToken).ConfigureAwait(false);
 
@@ -197,8 +197,15 @@ public sealed class HttpMLoopClient : IMLoopClient
         // The logged id is not an output of the model: it names the row, so feedback can find it.
         outputs.Remove("predictionId");
         var predictionId = String(row, "predictionId");
-        return new TracedPrediction<MLoopPredictionResult>(new MLoopPredictionResult(outputs, predictionId, ModelOf(root)), provenance);
+        return new TracedPrediction<MLoopPredictionResult>(
+            new MLoopPredictionResult(outputs, predictionId, ModelOf(root), UncheckedContractOf(root)), provenance);
     }
+
+    // The envelope's inputContractUnchecked: the answer was given without the contract being compared.
+    private static MLoopUncheckedInputContract? UncheckedContractOf(JsonElement root)
+        => root.TryGetProperty("inputContractUnchecked", out var c) && c.ValueKind == JsonValueKind.Object
+            ? new MLoopUncheckedInputContract(String(c, "requested"), String(c, "trained"))
+            : null;
 
     // The answering model, from the envelope: one model answers a whole request.
     private static MLoopModel? ModelOf(JsonElement root)
@@ -336,6 +343,10 @@ public sealed class HttpMLoopClient : IMLoopClient
         // Only when set: absent leaves it to the model's definition in mloop.yaml, and an older server (before 0.52) ignores the field.
         if (request.Portable is { } portable)
             body["portable"] = portable;
+        // Only when named: an older server (before the field) refuses a body member it does not know, and a request without a
+        // contract is then exactly what it was.
+        if (ContractOf(request.InputContract) is { } contract)
+            body["inputContract"] = contract;
 
         using var response = await _http.PostAsJsonAsync("train", body, JsonOptions, cancellationToken)
             .ConfigureAwait(false);
@@ -526,7 +537,7 @@ public sealed class HttpMLoopClient : IMLoopClient
             ? tk.GetString()
             : null;
 
-        return new MLoopModelInfo(name, task, ParseMetrics(root), String(root, "experimentId"));
+        return new MLoopModelInfo(name, task, ParseMetrics(root), String(root, "experimentId"), String(root, "inputContract"));
     }
 
     /// <inheritdoc />
@@ -647,7 +658,7 @@ public sealed class HttpMLoopClient : IMLoopClient
         => string.IsNullOrWhiteSpace(model) ? string.Empty : "?name=" + Uri.EscapeDataString(model);
 
     // /predict's query: the model by name, and the experiment that answers instead of production (a shadow prediction).
-    private static string PredictQuery(string? model, string? experiment, double? scoreThreshold = null)
+    private static string PredictQuery(string? model, string? experiment, double? scoreThreshold = null, string? inputContract = null)
     {
         var query = new List<string>();
         if (!string.IsNullOrWhiteSpace(model))
@@ -656,7 +667,18 @@ public sealed class HttpMLoopClient : IMLoopClient
             query.Add("experiment=" + Uri.EscapeDataString(experiment));
         if (scoreThreshold is { } threshold)
             query.Add("scoreThreshold=" + threshold.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        if (inputContract is not null)
+            query.Add("inputContract=" + Uri.EscapeDataString(inputContract));
         return query.Count == 0 ? string.Empty : "?" + string.Join('&', query);
+    }
+
+    // The server trims a contract and refuses an empty one; a blank one here is a mistake in the caller, not "no contract".
+    private static string? ContractOf(string? contract)
+    {
+        if (contract is null)
+            return null;
+        ArgumentException.ThrowIfNullOrWhiteSpace(contract, nameof(contract));
+        return contract.Trim();
     }
 
     // The server trims the id it is given, and answers with the trimmed one; an empty id would silently be production.

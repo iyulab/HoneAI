@@ -591,6 +591,55 @@ public class ModelLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task APromotionUnderAnotherInputContract_IsRecordedAsAMigration_AndTheRollbackSaysItPutTheOldOneBack()
+    {
+        var mloop = new FakeMLoop { CompletedExperimentId = "exp-9", ProductionExperimentId = "exp-2", ProductionInputContract = "prep-v1" };
+        var reviews = new InMemoryReviewStore();
+        var lifecycle = Lifecycle(mloop, reviews);
+        await lifecycle.StartAsync(new LifecycleRequest(Train with { InputContract = "prep-v2" }, ReviewId: "rev-1"));
+        Assert.Equal("prep-v2", mloop.Trained!.InputContract);                 // trained under the run's contract
+        await reviews.DecideAsync("rev-1", new ReviewDecision("approve"));
+
+        var promoted = await lifecycle.ResumeAsync("run-1");
+
+        Assert.True(promoted!.MigratesInputContract);
+        Assert.Equal("prep-v1", promoted.ReplacedInputContract);
+        Assert.Contains("input contract 'prep-v1' → 'prep-v2'", promoted.Steps.Single(s => s is { Stage: LifecycleStage.Promote, Status: "completed" }).Detail);
+
+        var rolled = await lifecycle.RollBackAsync("run-1", "vetoed");
+        Assert.Contains("input contract back to 'prep-v1'", rolled!.Steps[^1].Detail);
+    }
+
+    [Theory]
+    [InlineData("prep-v1", "prep-v1")]   // the same contract: a better model, not a migration
+    [InlineData(null, null)]             // neither names one: as before contracts
+    public async Task APromotionUnderTheSameInputContract_IsNotAMigration(string? trained, string? production)
+    {
+        var mloop = new FakeMLoop { CompletedExperimentId = "exp-9", ProductionExperimentId = "exp-2", ProductionInputContract = production };
+        var reviews = new InMemoryReviewStore();
+        var lifecycle = Lifecycle(mloop, reviews);
+        await lifecycle.StartAsync(new LifecycleRequest(Train with { InputContract = trained }, ReviewId: "rev-1"));
+        await reviews.DecideAsync("rev-1", new ReviewDecision("approve"));
+
+        var promoted = await lifecycle.ResumeAsync("run-1");
+
+        Assert.False(promoted!.MigratesInputContract);
+        Assert.DoesNotContain("input contract", promoted.Steps.Single(s => s is { Stage: LifecycleStage.Promote, Status: "completed" }).Detail);
+    }
+
+    [Fact]
+    public async Task TheFirstModel_MigratesNoInputContract()
+    {
+        var mloop = new FakeMLoop { CompletedExperimentId = "exp-1" };
+        var reviews = new InMemoryReviewStore();
+        var lifecycle = Lifecycle(mloop, reviews);
+        await lifecycle.StartAsync(new LifecycleRequest(Train with { InputContract = "prep-v1" }, ReviewId: "rev-1"));
+        await reviews.DecideAsync("rev-1", new ReviewDecision("approve"));
+
+        Assert.False((await lifecycle.ResumeAsync("run-1"))!.MigratesInputContract);
+    }
+
+    [Fact]
     public async Task ThePromotionAndTheRollback_SayWhoDecidedThem_WhenAPersonDid()
     {
         var mloop = new FakeMLoop { CompletedExperimentId = "exp-9", ProductionExperimentId = "exp-2" };
@@ -754,8 +803,11 @@ public class ModelLifecycleTests : IDisposable
 
         public string? ProductionExperimentId { get; set; }
 
+        public string? ProductionInputContract { get; set; }
+
         public Task<MLoopModelInfo?> GetInfoAsync(string? model = null, CancellationToken ct = default)
-            => Task.FromResult(ProductionExperimentId is null ? null : new MLoopModelInfo(model ?? "default", "binary", ExperimentId: ProductionExperimentId));
+            => Task.FromResult(ProductionExperimentId is null ? null
+                : new MLoopModelInfo(model ?? "default", "binary", ExperimentId: ProductionExperimentId, InputContract: ProductionInputContract));
 
         public Dictionary<string, MLoopEvaluation> Evaluations { get; } = new();
         public List<MLoopEvaluationRequest> EvaluationsAsked { get; } = new();

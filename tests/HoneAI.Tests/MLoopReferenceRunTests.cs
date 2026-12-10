@@ -91,7 +91,7 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
         foreach (var part in Enumerable.Range(10_000, 800).Select(n => new Part(n)))
             rows.Append(CultureInfo.InvariantCulture, $"{part.X1:F3},{part.X2:F3},{part.Truth}\n");
         await File.WriteAllTextAsync(Path.Combine(project, "datasets", "train.csv"), rows.ToString());
-        await Run(mloop, project, "train", "datasets/train.csv", "--label", "status", "--time", "15");
+        await Run(mloop, project, "train", "datasets/train.csv", "--label", "status", "--time", "15", "--input-contract", "parts/1");
         var token = (await Run(mloop, project, "token", "-r", "admin", "-q")).Trim().Split('\n')[^1].Trim();
         var port = FreePort();
         var serve = new ProcessStartInfo(mloop) { WorkingDirectory = project, ArgumentList = { "serve", "--port", port.ToString(CultureInfo.InvariantCulture) }, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -106,10 +106,17 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
         await WaitForHealth(http);
         var client = new HttpMLoopClient(http);
 
+        // Rows prepared another way are refused; rows that do not say how are answered, and the answer says it was not checked.
+        var asked = new Dictionary<string, object?> { ["x1"] = 1.0, ["x2"] = 1.0 };
+        Assert.Null((await client.PredictAsync(new MLoopPredictionRequest(asked, InputContract: "parts/1"))).Value.InputContractUnchecked);
+        var refused = await Assert.ThrowsAsync<MLoopClientException>(() => client.PredictAsync(new MLoopPredictionRequest(asked, InputContract: "parts/2")));
+        Assert.Contains("parts/2", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("parts/1", (await client.PredictAsync(new MLoopPredictionRequest(asked))).Value.InputContractUnchecked?.Trained);
+
         // The tiers: the served model, and a teacher that knows the truth.
         var model = Judge.From<Part, string>(Model, async (part, _, ct) =>
         {
-            var answer = await client.PredictAsync(new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1, ["x2"] = part.X2 }), ct);
+            var answer = await client.PredictAsync(new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1, ["x2"] = part.X2 }, InputContract: "parts/1"), ct);
             return JudgeVerdict<string>.Answer(LabelOf(answer.Value), answer.Provenance.Confidence);
         });
         var teacher = Judge.From<Part, string>(Teacher, (part, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Answer(part.Truth)));

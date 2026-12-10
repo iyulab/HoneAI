@@ -9,10 +9,17 @@ namespace HoneAI;
 /// <see langword="null"/> is the production model. The answer names the experiment that gave it
 /// (<see cref="MLoopPredictionResult.Model"/>); a server that answers with another one is refused, not passed on as the shadow's.
 /// </param>
+/// <param name="InputContract">
+/// How <paramref name="Features"/> were prepared, by the name the model was trained under (<see cref="MLoopTrainRequest.InputContract"/>;
+/// MLoop <c>?inputContract=</c>). The server refuses the row (409, an <c>MLoopClientException</c> naming both) when the answering experiment
+/// was trained under another one, and answers with <see cref="MLoopPredictionResult.InputContractUnchecked"/> when only one side names
+/// one. <see langword="null"/> names none.
+/// </param>
 public sealed record MLoopPredictionRequest(
     IReadOnlyDictionary<string, object?> Features,
     string? Model = null,
-    string? Experiment = null);
+    string? Experiment = null,
+    string? InputContract = null);
 
 /// <summary>
 /// Request to classify images against an MLoop image-classification model, sending the images themselves — their
@@ -27,11 +34,13 @@ public sealed record MLoopPredictionRequest(
 /// so a lower value shows the boxes a not-yet-confident detector finds - a judge that ranks or filters boxes itself needs them.
 /// Another task ignores it; a server before 0.49 answers at 0.5 whatever is asked.
 /// </param>
+/// <param name="InputContract">How the images were prepared, as in <see cref="MLoopPredictionRequest.InputContract"/>.</param>
 public sealed record MLoopImagePredictionRequest(
     IReadOnlyList<ReadOnlyMemory<byte>> Images,
     string? Model = null,
     string? Experiment = null,
-    double? ScoreThreshold = null);
+    double? ScoreThreshold = null,
+    string? InputContract = null);
 
 /// <summary>Request to turn images into vectors with an encoder installed on the MLoop server (MLoop 0.44+ <c>POST /embed</c>).</summary>
 /// <param name="Images">The images' encoded bytes, at most 64 in one request (8 with <paramref name="Patches"/>); answered in the order given.</param>
@@ -119,8 +128,19 @@ public sealed record MLoopModel(string? ExperimentId, string? Sha256);
 /// record its actual value. <see langword="null"/> when the server did not log it.
 /// </param>
 /// <param name="Model">The model that answered; <see langword="null"/> when the server reported neither part.</param>
+/// <param name="InputContractUnchecked">
+/// The answer was given without checking the input contract, because only one of the request and the answering experiment named
+/// one — a model trained before contracts were named, or a request that named none. <see langword="null"/> when both named the
+/// same one or neither did.
+/// </param>
 public sealed record MLoopPredictionResult(
-    IReadOnlyDictionary<string, object?> Outputs, string? PredictionId = null, MLoopModel? Model = null);
+    IReadOnlyDictionary<string, object?> Outputs, string? PredictionId = null, MLoopModel? Model = null,
+    MLoopUncheckedInputContract? InputContractUnchecked = null);
+
+/// <summary>An input contract MLoop could not check (its <c>inputContractUnchecked</c>): which side named one.</summary>
+/// <param name="Requested">The contract the request named; <see langword="null"/> when it named none.</param>
+/// <param name="Trained">The contract the answering experiment was trained under; <see langword="null"/> when it was trained without one.</param>
+public sealed record MLoopUncheckedInputContract(string? Requested, string? Trained);
 
 /// <summary>The actual value of a logged prediction (MLoop <c>POST /feedback</c>).</summary>
 /// <param name="PredictionId">The id MLoop logged the prediction under (<see cref="MLoopPredictionResult.PredictionId"/>).</param>
@@ -186,6 +206,12 @@ public sealed record MLoopForecastResult(IReadOnlyList<MLoopForecastPoint> Point
 /// <see langword="null"/> leaves it to the project's definition for the model, and the request is then exactly what it was without
 /// this member. <see cref="MLoopJob.Portable"/> says whether the server honoured it.
 /// </param>
+/// <param name="InputContract">
+/// Your name for how the training rows were prepared — the version of your own preprocessing (MLoop <c>"inputContract"</c>, as
+/// <c>mloop train --input-contract</c>). Kept with the experiment and returned by <see cref="IMLoopClient.GetInfoAsync"/>; a prediction
+/// naming another one is refused (<see cref="MLoopPredictionRequest.InputContract"/>). MLoop compares it and reads nothing in it.
+/// <see langword="null"/> names none, and the request is then exactly what it was without this member.
+/// </param>
 public sealed record MLoopTrainRequest(
     string DataPath,
     string? Label = null,
@@ -199,7 +225,8 @@ public sealed record MLoopTrainRequest(
     string? Metric = null,
     double? TestSplit = null,
     int? MaxRows = null,
-    bool? Portable = null);
+    bool? Portable = null,
+    string? InputContract = null);
 
 /// <summary>A retraining set to build from a model's logged predictions and their feedback (MLoop <c>POST /samples</c>).</summary>
 /// <param name="Model">Target model name; <see langword="null"/> uses the default model.</param>
@@ -279,11 +306,16 @@ public sealed record MLoopJob(
 /// <param name="Task">ML task type, when known.</param>
 /// <param name="Metrics">Evaluation metrics by name (e.g. "auc", "f1", "rSquared); empty/null when none.</param>
 /// <param name="ExperimentId">The experiment in production; <see langword="null"/> from a server that does not say.</param>
+/// <param name="InputContract">
+/// The input contract production was trained under (<see cref="MLoopTrainRequest.InputContract"/>) — how rows must be prepared for it;
+/// <see langword="null"/> when it was trained without one, or the server does not say.
+/// </param>
 public sealed record MLoopModelInfo(
     string Model,
     string? Task = null,
     IReadOnlyDictionary<string, double>? Metrics = null,
-    string? ExperimentId = null);
+    string? ExperimentId = null,
+    string? InputContract = null);
 
 /// <summary>Request for how far a production model's recent inputs and answers have moved (MLoop <c>GET /drift</c>).</summary>
 /// <param name="Model">Target model name; <see langword="null"/> uses MLoop's default model.</param>

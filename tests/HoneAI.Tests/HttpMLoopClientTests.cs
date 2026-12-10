@@ -77,6 +77,42 @@ public class HttpMLoopClientTests
     }
 
     [Fact]
+    public async Task Predict_NamesItsInputContract_AndReadsWhetherTheServerCouldCheckIt()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.OK, """
+            { "experimentId": "exp-3", "task": "binary",
+              "inputContractUnchecked": { "requested": "prep v2" },
+              "warnings": ["Input contract not checked"],
+              "predictions": [ { "predictedLabel": "NG" } ] }
+            """));
+        var client = Client(handler);
+
+        var pred = await client.PredictAsync(new MLoopPredictionRequest(
+            new Dictionary<string, object?> { ["t"] = 1 }, Model: "weld", InputContract: " prep v2 "));
+        Assert.EndsWith("predict?name=weld&inputContract=prep%20v2", handler.LastRequest!.RequestUri!.AbsoluteUri);
+        Assert.Equal(new MLoopUncheckedInputContract("prep v2", null), pred.Value.InputContractUnchecked);
+        Assert.False(pred.Value.Outputs.ContainsKey("inputContractUnchecked"));
+
+        // None named, none in the query; a blank one is the caller's mistake, not «no contract».
+        await client.PredictAsync(new MLoopPredictionRequest(new Dictionary<string, object?> { ["t"] = 1 }));
+        Assert.DoesNotContain("inputContract", handler.LastUri);
+        await Assert.ThrowsAsync<ArgumentException>(() => client.PredictAsync(
+            new MLoopPredictionRequest(new Dictionary<string, object?> { ["t"] = 1 }, InputContract: " ")));
+    }
+
+    [Fact]
+    public async Task Predict_UnderAnotherInputContract_IsTheServersRefusal()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.Conflict,
+            """{ "error": "The rows were prepared under input contract 'prep-v1', but experiment exp-3 was trained under 'prep-v2'" }"""));
+
+        var refused = await Assert.ThrowsAsync<MLoopClientException>(() => Client(handler).PredictAsync(
+            new MLoopPredictionRequest(new Dictionary<string, object?> { ["t"] = 1 }, InputContract: "prep-v1")));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("prep-v2", refused.Message);
+    }
+
+    [Fact]
     public async Task Predict_RefusesAShadowAnswerThatAnotherModelGave()
     {
         // A server that does not read `experiment` answers with production — or does not say who answered.
@@ -537,6 +573,22 @@ public class HttpMLoopClientTests
 
         // A server that does not report it (older than 0.52) leaves the answer unknown rather than false.
         Assert.Null((await client.GetJobAsync("job-2"))!.Portable);
+    }
+
+    [Fact]
+    public async Task Train_SendsTheInputContract_OnlyWhenNamed_AndInfoReadsProductions()
+    {
+        var handler = new StubHandler(request => request.Method == HttpMethod.Post
+            ? Json(HttpStatusCode.Accepted, """{ "jobId": "job-1" }""")
+            : Json(HttpStatusCode.OK, """{ "name": "weld", "experimentId": "exp-4", "inputContract": "prep-v2" }"""));
+        var client = Client(handler);
+
+        await client.TrainAsync(new MLoopTrainRequest("d.csv", "y", "binary-classification", InputContract: " prep-v2 "));
+        Assert.Contains("\"inputContract\":\"prep-v2\"", handler.LastBody);
+        await client.TrainAsync(new MLoopTrainRequest("d.csv", "y", "binary-classification"));
+        Assert.DoesNotContain("inputContract", handler.LastBody);
+
+        Assert.Equal("prep-v2", (await client.GetInfoAsync("weld"))!.InputContract);
     }
 
     [Fact]

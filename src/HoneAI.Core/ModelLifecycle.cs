@@ -250,11 +250,18 @@ public sealed class ModelLifecycle : IModelLifecycle
             var begun = run.Steps.LastOrDefault(s => s.Stage == LifecycleStage.Promote) is { Status: "running" or "retrying" };
             if (!begun)
             {
-                var before = (await _mloop.GetInfoAsync(model, cancellationToken).ConfigureAwait(false))?.ExperimentId;
+                var production = await _mloop.GetInfoAsync(model, cancellationToken).ConfigureAwait(false);
+                var before = production?.ExperimentId;
+                // A promotion that changes how rows must be prepared is a migration, not only a better model: said on the trail and
+                // kept on the run, so the consumer switches its preparation with production and a rollback is known to switch it back.
+                var trainedUnder = Contract(run.Request?.Training.InputContract);
+                var replacedUnder = before is null ? null : Contract(production?.InputContract);
                 run = await SaveAsync(run with
                 {
                     Status = "running",
                     ReplacedExperimentId = before,
+                    ReplacedInputContract = replacedUnder,
+                    MigratesInputContract = before is not null && !string.Equals(trainedUnder, replacedUnder, StringComparison.Ordinal),
                     Steps = [.. run.Steps, new LifecycleStep(LifecycleStage.Promote, "running", before is null ? experimentId : $"{experimentId}, replacing {before}")],
                 }, cancellationToken).ConfigureAwait(false);
             }
@@ -266,7 +273,9 @@ public sealed class ModelLifecycle : IModelLifecycle
             // The outcome takes the place of the marks that led to it, so a promotion that went through is one line on the trail.
             run = await RecordAsync(run with { Steps = [.. run.Steps.Where(s => s is not { Stage: LifecycleStage.Promote, Status: "running" or "retrying" })] },
                 LifecycleStage.Promote, "completed",
-                run.ReplacedExperimentId is null ? experimentId : $"{experimentId}, replacing {run.ReplacedExperimentId}", JudgeKind.Ml, cancellationToken)
+                (run.ReplacedExperimentId is null ? experimentId : $"{experimentId}, replacing {run.ReplacedExperimentId}")
+                + (run.MigratesInputContract ? $"; input contract {Said(run.ReplacedInputContract)} → {Said(Contract(run.Request?.Training.InputContract))}" : string.Empty),
+                JudgeKind.Ml, cancellationToken)
                 .ConfigureAwait(false);
             return await SaveAsync(run with { Status = "completed" }, cancellationToken).ConfigureAwait(false);
         }
@@ -308,7 +317,8 @@ public sealed class ModelLifecycle : IModelLifecycle
                     by, cancellationToken).ConfigureAwait(false);
 
             var rollback = await _mloop.RollbackAsync(model, replaced, cancellationToken).ConfigureAwait(false);
-            run = await RecordAsync(run, LifecycleStage.Rollback, "completed", $"{reason} — {promoted} → {rollback.ExperimentId}",
+            run = await RecordAsync(run, LifecycleStage.Rollback, "completed", $"{reason} — {promoted} → {rollback.ExperimentId}"
+                + (run.MigratesInputContract ? $"; input contract back to {Said(run.ReplacedInputContract)}" : string.Empty),
                 by is null ? JudgeKind.Ml : JudgeKind.Human, cancellationToken, by).ConfigureAwait(false);
             return await SaveAsync(run with { Status = "rolled_back" }, cancellationToken).ConfigureAwait(false);
         }
@@ -322,6 +332,11 @@ public sealed class ModelLifecycle : IModelLifecycle
             gate.Release();
         }
     }
+
+    // An input contract as MLoop keeps it (trimmed; blank is none), and as the trail says it.
+    private static string? Contract(string? contract) => string.IsNullOrWhiteSpace(contract) ? null : contract.Trim();
+
+    private static string Said(string? contract) => contract is null ? "(none)" : $"'{contract}'";
 
     // A rollback that did not happen, on the trail; the run keeps its status.
     private Task<LifecycleRun> NoteAsync(LifecycleRun run, string detail, string? by, CancellationToken cancellationToken)
