@@ -14,6 +14,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 - **`RecheckRecord.Count`**: one record can stand for many rechecks alike in every other field (same tier, slice, decision time, π and outcome) — 1 by default. `TrustLedger.Compute`, `TrustLedger.RecentWindowStart` and `TrustLedger.ConfidenceRankAuc` read a record of k exactly as k separate records (agreement and its interval, effective sample size, miss rate and its bounds, rank AUC), so a caller with thousands of identical rechecks no longer has to materialize each one. `TrustLedger.KnobSubsample` and `SelectionFit.Fit` place each recheck by its own decision id and refuse a record of more than one.
 
+### Documentation
+
+- **`TrustTargets.MissLimit` and `LedgerCell.MissRate` say how the conditional miss rate relates to a per-decision one** — times the must-catch share of the decisions the tier handled — so a gate stated per decision is not read as this limit.
+
 ### Changed
 
 - **`RecheckPool.PresentAsync` shows the reviewer's own held rechecks first among the rechecks** — the places of planted items, repeats and second opinions are as before; the rechecks fill the remaining places in the order they were chosen (own holds, then the session's order), where before every item was ordered by the session alone.

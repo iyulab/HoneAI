@@ -234,7 +234,15 @@ public sealed record LedgerCell
     /// </summary>
     public int? SentUpRechecks { get; init; }
 
-    /// <summary>Conditional miss rate: misses ÷ (misses + caught). Null with neither.</summary>
+    /// <summary>
+    /// Conditional miss rate: misses ÷ (misses + caught). Null with neither.
+    /// <para>
+    /// Not the share of all decisions that were missed must-catch ones. That per-decision rate is this one times the
+    /// must-catch share of the decisions the tier handled — (misses + caught) ÷ handled — so the two differ by the
+    /// prevalence: with must-catch decisions at 2 % of what a tier handles, a conditional rate of 25 % is a per-decision
+    /// rate of 0.5 %. A gate a consumer states per decision is a different limit from this one.
+    /// </para>
+    /// </summary>
     public double? MissRate { get; init; }
 
     /// <summary>

@@ -23,6 +23,12 @@ public sealed record TrustTargets
     /// The largest conditional must-catch miss rate tolerated (m) — of the must-catch decisions, the
     /// share the tier settled instead of sending up. Misses are not prevented in real time; they are
     /// found within <see cref="Deadline"/>, and up to this rate is accepted in the meantime.
+    /// <para>
+    /// Not the share of all decisions that were missed must-catch ones. That per-decision rate is this one times the
+    /// must-catch share of the decisions the tier handled — (misses + caught) ÷ handled — so the two differ by the
+    /// prevalence: with must-catch decisions at 2 % of what a tier handles, a conditional rate of 25 % is a per-decision
+    /// rate of 0.5 %. A gate a consumer states per decision is a different limit from this one.
+    /// </para>
     /// </summary>
     public required double MissLimit { get; init; }
 
