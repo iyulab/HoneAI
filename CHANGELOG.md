@@ -6,6 +6,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-14
+
 ### Added
 
 - **`SessionMix.Deal`**: a judging session's mix decided without a pool, for a caller that keeps its own queue of questions — given the session key, its size, the caller's questions in its order and the eligible candidates of each mixed-in purpose (plants, repeats, second opinions), it answers which item takes each place (`SessionSlot`). The shares are counts of the session; which candidates, and the places they take, follow from the key and the candidate's id alone, so a planted item cannot be told from its place; the questions keep the caller's order. `RecheckPool.PresentAsync` deals its sessions through it.
