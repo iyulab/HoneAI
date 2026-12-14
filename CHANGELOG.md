@@ -13,6 +13,7 @@ All notable changes to HoneAI are documented here. The format follows
 ### Changed
 
 - **Dependencies**: `HoneAI.Agents` builds on `IronHive.Agent` 0.94.0 (was 0.82.0) and takes `Microsoft.Extensions.AI` 11.1.0 and `Microsoft.Extensions.Logging.Abstractions` 11.0.1 (were 10.11.0 / 10.0.14) — the floor the new engine requires; it still targets `net10.0`, and a consumer that pins those packages lower moves up with them. `HoneAI.Abstractions` and `HoneAI.Core` take no new dependency.
+- **Build**: the repository builds with the .NET 11 SDK (`global.json`); the packages keep targeting `net10.0`, and CI tests them on the .NET 10 runtime.
 
 ## [0.23.0] - 2026-12-14
 

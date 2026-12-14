@@ -36,6 +36,8 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
+        global-json-file: global.json
+        # The packages target net10.0: the 10.0 runtime beside SDK 11 runs the tests on the floor users have.
         dotnet-version: '10.0.x'
 
     - name: Cache NuGet packages
@@ -69,6 +71,8 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
+        global-json-file: global.json
+        # The packages target net10.0: the 10.0 runtime beside SDK 11 runs the tests on the floor users have.
         dotnet-version: '10.0.x'
 
     - name: Restore
@@ -90,6 +94,8 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
+        global-json-file: global.json
+        # The packages target net10.0: the 10.0 runtime beside SDK 11 runs the tests on the floor users have.
         dotnet-version: '10.0.x'
 
     - name: Check vulnerable packages
@@ -121,6 +127,8 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
+        global-json-file: global.json
+        # The packages target net10.0: the 10.0 runtime beside SDK 11 runs the tests on the floor users have.
         dotnet-version: '10.0.x'
 
     - name: Install mloop
