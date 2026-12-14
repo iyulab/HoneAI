@@ -10,6 +10,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 - **`SessionMix.MixInBefore`**: the mix for a queue that shows its questions one at a time instead of as a session — given the reviewer's key, the question about to be shown and the candidates eligible at that place, it answers whether a planted item, repeat or second opinion goes just before that question, and which (`SessionSlot`, or `null`). Whether one goes and of which purpose follows from the key and the question alone, so questions arriving or leaving the queue do not move a place already shown. The shares keep their meaning (of everything the reviewer is shown), drawn per question; since at most one item goes before a question, shares together above one half are refused here. The candidates are given per place, so the caller can keep a mixed-in item within its question's slice; which one follows from the key, the question and the candidate's id. `SessionMix.Deal` remains the decision for a whole session (exact counts).
 
+### Changed
+
+- **Dependencies**: `HoneAI.Agents` builds on `IronHive.Agent` 0.94.0 (was 0.82.0) and takes `Microsoft.Extensions.AI` 11.1.0 and `Microsoft.Extensions.Logging.Abstractions` 11.0.1 (were 10.11.0 / 10.0.14) — the floor the new engine requires; it still targets `net10.0`, and a consumer that pins those packages lower moves up with them. `HoneAI.Abstractions` and `HoneAI.Core` take no new dependency.
+
 ## [0.23.0] - 2026-12-14
 
 ### Added
