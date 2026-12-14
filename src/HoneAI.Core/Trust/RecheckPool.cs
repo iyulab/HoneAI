@@ -94,11 +94,65 @@ public sealed record SessionMix
         return [.. pattern.Select(slot => slot.Purpose == PoolPurpose.Recheck ? taken[nextReal++] : slot)];
     }
 
+    /// <summary>
+    /// For a caller whose queue shows its questions one at a time rather than as a session: whether a mixed-in item goes just before
+    /// the question <paramref name="anchorId"/>, and which — <c>null</c> when none does. Whether one goes, and of which purpose, follows
+    /// from <paramref name="sessionKey"/> and <paramref name="anchorId"/> alone, and nothing else in the queue (questions arriving,
+    /// others answered and gone) moves the decision for a question already shown. The shares keep their meaning — of everything the
+    /// reviewer is shown — so each question draws a mixed-in item of a purpose with chance share ÷ (1 − the shares together); at most
+    /// one goes before a question, so the shares together may not pass one half here. Which
+    /// candidate follows from the key, the anchor and the candidate's id, never from what the item holds or the list's order; adding a
+    /// candidate changes the pick only when it ranks first. The candidates are given per place — the caller passes the ones eligible
+    /// next to this question (its slice, not yet seen by this reviewer); a purpose drawn with no candidate leaves the question alone.
+    /// Once a mixed-in item has been shown, the caller keeps it with its anchor: the eligible set can change later, and with it the pick.
+    /// </summary>
+    /// <param name="sessionKey">The reviewer's pseudonymous key and whatever the caller wants a new draw for.</param>
+    /// <param name="anchorId">The caller's question about to be shown.</param>
+    /// <param name="mixIns">The candidates of each mixed-in purpose eligible at this place; an absent purpose has none.</param>
+    /// <exception cref="ArgumentException">A <see cref="PoolPurpose.Recheck"/> key in <paramref name="mixIns"/>, or an id given twice in one list.</exception>
+    /// <exception cref="InvalidOperationException">The mixed-in shares together pass one half.</exception>
+    public SessionSlot? MixInBefore(string sessionKey, string anchorId, IReadOnlyDictionary<PoolPurpose, IReadOnlyList<string>>? mixIns)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(anchorId);
+        Validate();
+        if (mixIns is not null)
+        {
+            if (mixIns.ContainsKey(PoolPurpose.Recheck))
+                throw new ArgumentException("Rechecks are the caller's own questions, not a mixed-in purpose.", nameof(mixIns));
+            foreach (var list in mixIns.Values)
+                Distinct(list, nameof(mixIns));
+        }
+
+        var mixed = PlantShare + RepeatShare + SecondOpinionShare;
+        if (mixed > 0.5)
+            throw new InvalidOperationException(
+                "One mixed-in item at most goes before each question, so the shares together cannot pass one half here; use Deal for a whole session.");
+
+        // A draw in [0, 1) fixed by the reviewer and the question, laid over the per-question chances one after another: a share s
+        // of everything shown is s ÷ (1 − mixed) per question, since the questions themselves are 1 − mixed of it.
+        var draw = (Hash(sessionKey + "\nbefore\n" + anchorId) >> 11) * (1.0 / (1UL << 53));
+        var edge = 0.0;
+        foreach (var (purpose, share) in Shares)
+        {
+            edge += share / (1 - mixed);
+            if (draw >= edge)
+                continue;
+            if (mixIns is null || !mixIns.TryGetValue(purpose, out var candidates) || candidates.Count == 0)
+                return null;
+            var place = sessionKey + "\n" + anchorId;
+            return new SessionSlot(candidates.MinBy(id => Order(place, purpose, id))!, purpose);
+        }
+        return null;
+    }
+
     // A number fixed by the session, the purpose and the id: an order nothing about the item can sway.
-    internal static ulong Order(string sessionKey, PoolPurpose purpose, string id)
+    internal static ulong Order(string sessionKey, PoolPurpose purpose, string id) => Hash(sessionKey + "\n" + purpose + "\n" + id);
+
+    private static ulong Hash(string text)
     {
         Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(sessionKey + "\n" + purpose + "\n" + id), hash);
+        SHA256.HashData(Encoding.UTF8.GetBytes(text), hash);
         return BinaryPrimitives.ReadUInt64BigEndian(hash);
     }
 

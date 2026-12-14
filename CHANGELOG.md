@@ -6,6 +6,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`SessionMix.MixInBefore`**: the mix for a queue that shows its questions one at a time instead of as a session — given the reviewer's key, the question about to be shown and the candidates eligible at that place, it answers whether a planted item, repeat or second opinion goes just before that question, and which (`SessionSlot`, or `null`). Whether one goes and of which purpose follows from the key and the question alone, so questions arriving or leaving the queue do not move a place already shown. The shares keep their meaning (of everything the reviewer is shown), drawn per question; since at most one item goes before a question, shares together above one half are refused here. The candidates are given per place, so the caller can keep a mixed-in item within its question's slice; which one follows from the key, the question and the candidate's id. `SessionMix.Deal` remains the decision for a whole session (exact counts).
+
 ## [0.23.0] - 2026-12-14
 
 ### Added
