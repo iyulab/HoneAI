@@ -6,6 +6,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-17
+
 ### Added
 
 - **Input contracts through MLoop** (MLoop's `inputContract`): `MLoopTrainRequest.InputContract` names how the training rows were prepared and `MLoopPredictionRequest.InputContract` / `MLoopImagePredictionRequest.InputContract` how the rows to answer were; MLoop refuses a prediction under another contract than the answering experiment's (`MLoopClientException`, 409), and `MLoopPredictionResult.InputContractUnchecked` (`MLoopUncheckedInputContract`) says when only one side named one. `MLoopModelInfo.InputContract` is production's. A promotion by `ModelLifecycle` that changes production's contract is recorded as a migration — `LifecycleRun.MigratesInputContract` and `ReplacedInputContract`, and the promotion's step says from which to which — and a rollback of it says the old contract is back with the old model. Needs MLoop 0.57.1 or later; a request that names no contract is unchanged.
