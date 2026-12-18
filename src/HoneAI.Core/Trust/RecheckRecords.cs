@@ -15,11 +15,12 @@ public static class RecheckRecords
     /// <summary>
     /// The record of <paramref name="recheck"/> on <paramref name="decision"/>. Agreement is the
     /// settlement policy's predicate, so a tolerance or a same-side-of-a-limit rule counts the same
-    /// way it settles.
+    /// way it settles. <paramref name="bundleKey"/> is what the decision was made together with
+    /// (<see cref="RecheckRecord.BundleKey"/>), when the caller knows it.
     /// </summary>
     /// <exception cref="ArgumentException">The decision was not drawn for recheck, the recheck is of another decision, or it was shown the lower answer.</exception>
     public static RecheckRecord From<TValue>(
-        RoutedDecision<TValue> decision, RecheckResult<TValue> recheck, ISettlementPolicy<TValue> policy)
+        RoutedDecision<TValue> decision, RecheckResult<TValue> recheck, ISettlementPolicy<TValue> policy, string? bundleKey = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
         ArgumentNullException.ThrowIfNull(recheck);
@@ -57,6 +58,7 @@ public static class RecheckRecords
             UpperMustCatch = verdict.Answered && policy.MustCatch(verdict.Value!),
             CheckedBy = recheck.Tier.Id,
             CheckedByVersion = recheck.Tier.Version,
+            BundleKey = bundleKey,
         };
     }
 
@@ -72,7 +74,8 @@ public static class RecheckRecords
     /// shadow → active release can be judged on it. A decision settled while a policy snapshot was expired is not a
     /// check — nothing vouched for the settling answer — and gives none.
     /// </summary>
-    public static IReadOnlyList<RecheckRecord> FromShadow<TValue>(RoutedDecision<TValue> decision, ISettlementPolicy<TValue> policy)
+    public static IReadOnlyList<RecheckRecord> FromShadow<TValue>(
+        RoutedDecision<TValue> decision, ISettlementPolicy<TValue> policy, string? bundleKey = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
         ArgumentNullException.ThrowIfNull(policy);
@@ -102,6 +105,7 @@ public static class RecheckRecords
                 UpperMustCatch = policy.MustCatch(settled.Verdict.Value!),
                 CheckedBy = settled.Tier.Id,
                 CheckedByVersion = settled.Tier.Version,
+                BundleKey = bundleKey,
             });
         }
         return records;

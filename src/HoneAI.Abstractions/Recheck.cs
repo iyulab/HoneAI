@@ -84,6 +84,15 @@ public sealed record RecheckRecord
     public bool Blind { get; init; } = true;
 
     /// <summary>
+    /// What this decision was made together with — a session, a task, a batch: decisions that tend to be right or wrong
+    /// together. Null when the decision stands alone. A ledger does not count the rechecks of one bundle as independent
+    /// evidence: the size its agreement interval rests on is at most the number of bundles in the window (fewer when
+    /// they differ in weight), which is the size that holds however closely a bundle's decisions move together. A record
+    /// without a key is a bundle of its own. One key per record: where two groupings apply, name the wider one.
+    /// </summary>
+    public string? BundleKey { get; init; }
+
+    /// <summary>
     /// How many rechecks alike in every other field this record stands for — 1 by default. A ledger reads a record of
     /// <c>k</c> exactly as <c>k</c> separate records, so a consumer with thousands of identical rechecks (same π, same
     /// outcome) need not hold each one. <see cref="DecisionId"/> then names the group, not a decision. Paths that place a
@@ -199,8 +208,10 @@ public sealed record LedgerCell
     public double UpperFailureRate => Rechecks == 0 ? 0 : (double)UpperFailures / Rechecks;
 
     /// <summary>
-    /// Kish effective sample size of the answered rechecks under their 1/π weights — what the
-    /// interval's width rests on, and a condition for a tier to gain ground.
+    /// Effective sample size of the answered rechecks — what the interval's width rests on, and a condition for a tier
+    /// to gain ground. Kish's size under their 1/π weights; where records name a bundle
+    /// (<see cref="RecheckRecord.BundleKey"/>), no more than Kish's size over the bundles' total weights, so forty
+    /// rechecks of four sessions count as about four.
     /// </summary>
     public required double EffectiveSampleSize { get; init; }
 

@@ -12,7 +12,9 @@ namespace HoneAI.Trust;
 /// Each recheck stands for 1/π decisions like it, so agreement is the Horvitz–Thompson ratio of
 /// agreed to answered weight — unbiased however the draw was tilted, as long as every π is
 /// recorded and above zero. The interval is Wilson's, on the smaller of the Kish effective sample
-/// size of those weights and the size their outcomes' own variance implies (<see cref="RatioSize"/>). A recheck the tier above did not answer is not dropped: hard inputs fail more often,
+/// size of those weights and the size their outcomes' own variance implies (<see cref="RatioSize"/>) — and, where records
+/// name what they were decided together with (<see cref="RecheckRecord.BundleKey"/>), no more than the number of such
+/// bundles (<see cref="BundleSize"/>). A recheck the tier above did not answer is not dropped: hard inputs fail more often,
 /// so dropping them would flatter the tier. It counts as a disagreement at the interval's lower end
 /// and as an agreement at its upper end.
 /// </para>
@@ -214,7 +216,7 @@ public static class TrustLedger
             WindowEnd = to,
             Rechecks = Copies(window),
             UpperFailures = failed,
-            EffectiveSampleSize = EffectiveSize(answered.Select(r => (1.0 / r.Probability, r.Count))),
+            EffectiveSampleSize = Math.Min(EffectiveSize(answered.Select(r => (1.0 / r.Probability, r.Count))), BundleSize(answered) ?? double.PositiveInfinity),
             Agreement = agreement,
             AgreementLower = lower,
             AgreementUpper = upper,
@@ -382,10 +384,54 @@ public static class TrustLedger
             var d = outcome(r) - p;
             residual += r.Count * w * w * d * d;
         }
-        if (residual <= 0)
-            return kish;
-        var linearized = p * (1 - p) * sum * sum / residual;
-        return linearized < kish * (1 - 1e-9) ? linearized : kish;
+        var size = kish;
+        if (residual > 0)
+        {
+            var linearized = p * (1 - p) * sum * sum / residual;
+            if (linearized < kish * (1 - 1e-9))
+                size = linearized;
+        }
+        return BundleSize(records) is { } bundles && bundles < size ? bundles : size;
+    }
+
+    /// <summary>
+    /// The size a window of bundled rechecks is judged on at most: Kish's size over the bundles' total weights,
+    /// (ΣW)² / ΣW² — the number of bundles when they weigh the same. Null when no record names a bundle (nothing to
+    /// correct, and the window's size is exactly what it was).
+    /// </summary>
+    /// <remarks>
+    /// Rechecks of one session or task tend to agree or disagree together, and an interval that counts them as
+    /// independent is too narrow: in a simulation with sessions of ten decisions on average and a within-session
+    /// correlation of 0.2, the lower bound of a 40-recheck window lay above the true agreement 18 % of the time instead
+    /// of 3 %. This is the size that holds whatever the dependence inside a bundle — for a given agreement, a window that
+    /// all agrees is likeliest when each bundle moves as one, and then the bundles are the observations. Estimating the
+    /// dependence from the window instead (a bundle-level variance) gave narrower intervals that did not hold their level
+    /// when a window had few bundles — up to 20 % above the truth — so it is not used. The price is that a tier gains
+    /// ground only on a window that holds enough bundles, however many rechecks each has. A record without a key is a
+    /// bundle of its own, each of its <see cref="RecheckRecord.Count"/> copies separately.
+    /// </remarks>
+    public static double? BundleSize(IEnumerable<RecheckRecord> records)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        Dictionary<string, double>? bundles = null;
+        double sum = 0, sumSquares = 0;
+        foreach (var r in records)
+        {
+            var w = 1.0 / r.Probability;
+            sum += r.Count * w;
+            if (r.BundleKey is null)
+            {
+                sumSquares += r.Count * w * w;
+                continue;
+            }
+            bundles ??= new Dictionary<string, double>(StringComparer.Ordinal);
+            bundles[r.BundleKey] = bundles.GetValueOrDefault(r.BundleKey) + r.Count * w;
+        }
+        if (bundles is null)
+            return null;
+        foreach (var total in bundles.Values)
+            sumSquares += total * total;
+        return sum * sum / sumSquares;
     }
 
     /// <summary>Kish's effective sample size of weighted observations: (Σw)² / Σw².</summary>
