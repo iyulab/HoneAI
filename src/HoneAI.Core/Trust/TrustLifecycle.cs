@@ -18,6 +18,13 @@ public sealed record LifecyclePolicy
     public required double Margin { get; init; }
 
     /// <summary>Effective sample size a window must reach before it can release anything.</summary>
+    /// <remarks>
+    /// A floor, not the size at which a release becomes likely. The release test asks for the agreement's lower bound at the target
+    /// plus the margin, and how large a window that takes depends on how far above it the tier really is: an agreement near 0.95 has
+    /// a lower bound above 0.90 only from a size of about 150. Where rechecks carry a <see cref="RecheckRecord.BundleKey"/> the size
+    /// is counted in bundles, so a window closed on a number of rechecks rarely reaches it — close on the size
+    /// (<see cref="TrustLedger.RecentWindowStartOfSize"/>).
+    /// </remarks>
     public required double MinimumEffectiveSample { get; init; }
 
     /// <summary>Share of rechecks the tier above may fail to answer in a window that releases.</summary>
