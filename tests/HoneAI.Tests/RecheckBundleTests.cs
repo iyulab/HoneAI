@@ -131,6 +131,59 @@ public class RecheckBundleTests
         Assert.Equal(400.0 / 144, Cell(records).EffectiveSampleSize, 9);
     }
 
+    private static RecheckRecord At(int minutesBefore, string? bundle, RecheckOutcome outcome = RecheckOutcome.Agreed) => new()
+    {
+        DecisionId = $"t-{minutesBefore}",
+        TierId = "ml",
+        SliceKey = "s",
+        DecidedAt = Start.AddDays(1).AddMinutes(-minutesBefore),
+        Probability = 1.0,
+        Outcome = outcome,
+        BundleKey = bundle,
+    };
+
+    [Fact]
+    public void A_window_closed_on_a_size_reaches_back_until_enough_bundles_are_in_it()
+    {
+        // Sessions of ten, newest first: the recheck taken k minutes before the end is of session (k - 1) / 10.
+        var records = Enumerable.Range(1, 400).Select(k => At(k, $"session-{(k - 1) / 10}")).ToList();
+        var asOf = Start.AddDays(1);
+
+        var byRechecks = TrustLedger.RecentWindowStart(records, "ml", "s", asOf, decisions: 40);
+        var bySize = TrustLedger.RecentWindowStartOfSize(records, "ml", "s", asOf, effectiveSize: 35);
+
+        // Forty rechecks are four sessions: a size of 4, far from 35.
+        Assert.Equal(4.0, TrustLedger.Compute(records, "ml", "s", byRechecks!.Value, asOf).EffectiveSampleSize, 9);
+        // The size is first reached when 35 whole sessions are in the window: 350 rechecks back.
+        Assert.Equal(asOf.AddMinutes(-350), bySize);
+        var cell = TrustLedger.Compute(records, "ml", "s", bySize!.Value, asOf);
+        Assert.Equal(350, cell.Rechecks);
+        Assert.Equal(35.0, cell.EffectiveSampleSize, 9);
+    }
+
+    [Fact]
+    public void A_window_closed_on_a_size_counts_plain_rechecks_one_each_and_leaves_out_the_unanswered()
+    {
+        var records = Enumerable.Range(1, 60)
+            .Select(k => At(k, null, k % 3 == 0 ? RecheckOutcome.UpperFailed : RecheckOutcome.Agreed)).ToList();
+        var asOf = Start.AddDays(1);
+
+        var start = TrustLedger.RecentWindowStartOfSize(records, "ml", "s", asOf, effectiveSize: 20);
+
+        // Two of every three are answered: the twentieth answered one is the 29th back.
+        Assert.Equal(asOf.AddMinutes(-29), start);
+        Assert.Equal(20.0, TrustLedger.Compute(records, "ml", "s", start!.Value, asOf).EffectiveSampleSize, 9);
+    }
+
+    [Fact]
+    public void A_size_the_rechecks_never_reach_closes_no_window()
+    {
+        var records = Enumerable.Range(1, 100).Select(k => At(k, "one-long-session")).ToList();
+
+        Assert.Null(TrustLedger.RecentWindowStartOfSize(records, "ml", "s", Start.AddDays(1), effectiveSize: 2));
+        Assert.Null(TrustLedger.RecentWindowStartOfSize([], "ml", "s", Start.AddDays(1), effectiveSize: 1));
+    }
+
     [Fact]
     public async Task The_key_is_kept_by_the_file_store()
     {

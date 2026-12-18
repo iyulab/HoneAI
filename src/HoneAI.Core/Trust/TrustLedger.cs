@@ -311,6 +311,55 @@ public static class TrustLedger
     }
 
     /// <summary>
+    /// The latest window before <paramref name="asOf"/> whose answered, blind rechecks reach an effective sample size of
+    /// <paramref name="effectiveSize"/> — the size a cell over it reports (<see cref="LedgerCell.EffectiveSampleSize"/>):
+    /// Kish's size of the 1/π weights, and no more than <see cref="BundleSize"/> where records name a bundle. This is the
+    /// window to close on when rechecks come in bundles: forty rechecks of four sessions do not reach a size of 35, and
+    /// a window counted in rechecks (<see cref="RecentWindowStart"/>) would close on them all the same.
+    /// </summary>
+    /// <returns>
+    /// The window start (the oldest decision time taken), or null when the rechecks before <paramref name="asOf"/> never
+    /// reach that size. The size is not monotone in the window — one long bundle can pull it down — so the start returned
+    /// is the first, going back in time, at which it is reached.
+    /// </returns>
+    public static DateTimeOffset? RecentWindowStartOfSize(
+        IEnumerable<RecheckRecord> records, string tierId, string sliceKey, DateTimeOffset asOf, double effectiveSize)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        if (!(effectiveSize > 0))
+            throw new ArgumentOutOfRangeException(nameof(effectiveSize), effectiveSize, "A window is closed on a positive effective sample size.");
+        var bundles = new Dictionary<string, double>(StringComparer.Ordinal);
+        double sum = 0, sumSquares = 0, bundledSquares = 0;
+        // Records of one instant enter together: a window is cut by time, so it holds all of them or none.
+        foreach (var instant in records
+                     .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt < asOf && r.Probability > 0
+                                 && r.Blind && r.Outcome != RecheckOutcome.UpperFailed)
+                     .GroupBy(r => r.DecidedAt)
+                     .OrderByDescending(g => g.Key))
+        {
+            foreach (var r in instant)
+            {
+                var w = 1.0 / r.Probability;
+                sum += r.Count * w;
+                sumSquares += r.Count * w * w;
+                if (r.BundleKey is null)
+                {
+                    bundledSquares += r.Count * w * w;
+                    continue;
+                }
+                var before = bundles.GetValueOrDefault(r.BundleKey);
+                var after = before + r.Count * w;
+                bundles[r.BundleKey] = after;
+                bundledSquares += after * after - before * before;
+            }
+            var size = Math.Min(sum * sum / sumSquares, sum * sum / bundledSquares);
+            if (size >= effectiveSize * (1 - 1e-12))
+                return instant.Key;
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Weighted Mann–Whitney: the probability that a disagreed recheck's confidence is below an
     /// agreed one's, each pair weighted by the product of the two 1/π weights; ties count half.
     /// </summary>
