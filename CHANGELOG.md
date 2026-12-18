@@ -6,6 +6,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`HttpMLoopClient.PredictAsync` refuses an answer that is not one prediction for its one row.** It returned the first of however many came back. MLoop 0.57.2 and earlier answer a row whose text value holds a line break once for each line, so the prediction returned was made from the first line only, with nothing in the result to show it. The call now throws `InvalidOperationException` naming how many predictions came back, as `PredictImagesAsync` does for images. With an MLoop that reads such a value as one row the call answers as before.
+
 ## [0.25.0] - 2026-12-17
 
 ### Added

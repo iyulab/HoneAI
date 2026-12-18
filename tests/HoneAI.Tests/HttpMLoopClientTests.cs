@@ -113,6 +113,18 @@ public class HttpMLoopClientTests
     }
 
     [Fact]
+    public async Task Predict_RefusesSeveralAnswersForItsOneRow()
+    {
+        // A server that reads a text value with line breaks as several rows answers once for each line.
+        var handler = new StubHandler(_ => Json(HttpStatusCode.OK,
+            """{ "count": 3, "predictions": [ { "predictedLabel": "NG" }, { "predictedLabel": "OK" }, { "predictedLabel": "OK" } ] }"""));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Client(handler).PredictAsync(
+            new MLoopPredictionRequest(new Dictionary<string, object?> { ["text"] = "first line\nsecond\nthird" })));
+        Assert.Contains("3 predictions for 1 row", error.Message);
+    }
+
+    [Fact]
     public async Task Predict_RefusesAShadowAnswerThatAnotherModelGave()
     {
         // A server that does not read `experiment` answers with production — or does not say who answered.

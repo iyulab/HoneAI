@@ -56,6 +56,10 @@ public sealed class HttpMLoopClient : IMLoopClient
             throw new InvalidOperationException("MLoop /predict response carried no predictions.");
         }
 
+        // One row was sent, so anything but one answer is no answer to it: the first of several was made from a part of the row.
+        if (preds.GetArrayLength() != 1)
+            throw new InvalidOperationException($"MLoop /predict answered {preds.GetArrayLength()} predictions for 1 row.");
+
         return Traced(root, preds[0]);
     }
 
