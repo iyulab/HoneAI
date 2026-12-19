@@ -90,6 +90,12 @@ public sealed record RecheckRecord
     /// they differ in weight), which is the size that holds however closely a bundle's decisions move together. A record
     /// without a key is a bundle of its own. One key per record: where two groupings apply, name the wider one.
     /// </summary>
+    /// <remarks>
+    /// The wider interval holds a tier back in both directions: it gains ground later, and one that already has ground loses it
+    /// later, because its agreement has to be shown under the target from as few bundles. So when a consumer starts naming bundles,
+    /// the tiers that gained ground on records without a key go back to shadow (<c>SliceStanding.New</c>): their standing rests on
+    /// rechecks counted as independent, and windows that name the bundles would take long to show it wrong.
+    /// </remarks>
     public string? BundleKey { get; init; }
 
     /// <summary>

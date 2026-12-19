@@ -6,6 +6,12 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- `RecheckRecord.BundleKey` says that naming bundles slows a tier's way back as well as its way up, and what to do when a consumer starts
+  naming them: put the tiers that gained ground on records without a key back in shadow (`SliceStanding.New`). Their standing rests on rechecks
+  counted as independent, and windows that name the bundles rarely show a wrong one to be wrong.
+
 ## [0.26.0] - 2026-12-19
 
 ### Added
