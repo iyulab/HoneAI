@@ -10,6 +10,8 @@
          HoneAI.Abstractions stays dependency-free and HoneAI.Core takes none of these
          (ImportBoundaryTests). -->
     <PackageVersion Include="IronHive.Agent" Version="0.99.0" />
+    <!-- TODO(upstream: IronHive.Agent): it asks for YamlDotNet 18.1.1, which GHSA-r5w3-c3gf-w53h covers. This floor goes when it asks for 18.1.2. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <!-- Test stack -->
