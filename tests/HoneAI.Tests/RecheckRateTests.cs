@@ -241,4 +241,34 @@ public class RecheckBudgetTests
     public void ASliceAskingTwice_IsRefused()
         => Assert.Throws<ArgumentException>(() => RecheckBudget.Allocate(10,
             [new BudgetRequest("a", 1, Need(0.5), null), new BudgetRequest("a", 1, Need(0.5), null)], 0.01));
+
+    [Fact]
+    public void WorkDeclaredToHaveNothingToCatch_IsRecheckedForItsAgreementAlone_UnlessSomeIsExpected()
+    {
+        var policy = new LifecyclePolicy
+        {
+            Targets = new TrustTargets { Agreement = 0.9, DetectableDrop = 0.05, MissLimit = 0.02, Deadline = TimeSpan.FromDays(7), NothingMustBeCaught = true },
+            Margin = 0.01,
+            MinimumEffectiveSample = 100,
+            MinimumDwell = TimeSpan.FromDays(7),
+        };
+
+        var none = RecheckRate.Solve(policy, new SliceTraffic(10_000, 0));
+        Assert.Equal(0, none.MissTerm);
+        Assert.Equal(RateTerm.Agreement, none.SetBy);
+        Assert.False(none.Capped);
+
+        // Expecting must-catch decisions contradicts the declaration: the rate they need is asked for as ever.
+        Assert.True(RecheckRate.Solve(policy, new SliceTraffic(10_000, 50)).MissTerm > 0);
+    }
+
+    [Fact]
+    public void DeclaringNothingToCatch_AndAcceptingHiddenMisses_IsRefused()
+    {
+        var targets = new TrustTargets { Agreement = 0.9, DetectableDrop = 0.05, MissLimit = 0.02, Deadline = TimeSpan.FromDays(7), NothingMustBeCaught = true, HiddenMustCatchLimit = 10 };
+        var policy = new LifecyclePolicy { Targets = targets, Margin = 0.01, MinimumEffectiveSample = 100, MinimumDwell = TimeSpan.FromDays(7) };
+
+        var refused = Assert.Throws<ArgumentException>(() => RecheckRate.Solve(policy, new SliceTraffic(10_000, 0)));
+        Assert.Contains(nameof(TrustTargets.HiddenMustCatchLimit), refused.Message);
+    }
 }

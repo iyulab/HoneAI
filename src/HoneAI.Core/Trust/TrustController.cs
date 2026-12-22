@@ -193,7 +193,8 @@ public static class TrustController
                 AbstainQuantile = ConfidenceAbstain.Quantile(j.Slice.Window, j.Slice.AbstainQuantile, j.Slice.Calibrated),
                 AbstainExpectedLossAbove = j.Slice.AbstainExpectedLossAbove,
             }).ToList(),
-            policy.Issue, sliceKeyVersion);
+            policy.Issue, sliceKeyVersion) with
+        { NothingMustBeCaught = policy.Lifecycle.Targets.NothingMustBeCaught };
 
         var outcomes = judged
             .Select(j => new SliceOutcome(j.Slice.TierId, j.Slice.SliceKey, j.Step, j.Committed, j.Need, grants.GetValueOrDefault((j.Slice.TierId, j.Slice.SliceKey)))
