@@ -45,6 +45,10 @@ public sealed record TrustTargets
     /// must-catch value is defined: a slice released on L before its must-catch values were set allows L hidden misses the
     /// moment they are.
     /// </para>
+    /// <para>
+    /// How large: with no miss seen, rechecks drawn at a rate π show a hidden count of at most ln(1/α)/π, about 3/π at the default
+    /// <see cref="Alpha"/>. A limit under that is never met — at an active rate of 0.3 it has to be 10 or more.
+    /// </para>
     /// </summary>
     public double HiddenMustCatchLimit { get; init; }
 

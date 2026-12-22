@@ -92,6 +92,7 @@ public class TrustLifecycleTests
 
         Assert.False(step.Moved);
         Assert.Contains("bound the miss rate", step.Reason);
+        Assert.Contains(nameof(TrustTargets.HiddenMustCatchLimit), step.Reason);
     }
 
     [Fact]
@@ -119,6 +120,11 @@ public class TrustLifecycleTests
         var none = TrustLifecycle.Release(SliceStanding.New("v1", Start), uncaught, true, V1, Policy, Later);
         Assert.False(none.Moved);
         Assert.Contains("miss rate upper bound", none.Reason);
+        Assert.Contains(nameof(TrustTargets.HiddenMustCatchLimit), none.Reason);
+
+        // With decisions caught the rate is the matter, not a missing allowance.
+        var caught = TrustLifecycle.Release(SliceStanding.New("v1", Start), uncaught with { Caught = 5 }, true, V1, Policy, Later);
+        Assert.DoesNotContain(nameof(TrustTargets.HiddenMustCatchLimit), caught.Reason);
     }
 
     /// <summary>

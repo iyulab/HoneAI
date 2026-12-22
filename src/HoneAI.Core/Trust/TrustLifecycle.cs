@@ -220,6 +220,9 @@ public static class TrustLifecycle
         return Stay(standing, "no tightening condition met");
     }
 
+    /// <summary>What to do about a slice held on the miss rate because it has no must-catch decision to take a rate of.</summary>
+    private const string NoneToCatch = $"; where there are none to catch, set {nameof(TrustTargets)}.{nameof(TrustTargets.HiddenMustCatchLimit)}";
+
     private static string? ReleaseBlocker(SliceStanding standing, LedgerCell window, bool teacherQualified, LifecyclePolicy policy, DateTimeOffset now)
     {
         var p0 = policy.Targets.Agreement;
@@ -237,10 +240,12 @@ public static class TrustLifecycle
         if (!withinAllowance)
         {
             if (window.MissRateUpper is null)
-                return "no caught must-catch decision to bound the miss rate against";
+                return "no caught must-catch decision to bound the miss rate against" + (limit <= 0
+                    ? NoneToCatch
+                    : window.MissesUpper is { } bound ? $", and the hidden must-catch count {bound:F1} is over {limit:F1}" : "");
             if (window.MissRateUpper > policy.Targets.MissLimit)
                 return limit <= 0
-                    ? $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}"
+                    ? $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}" + (window.Caught == 0 ? NoneToCatch : "")
                     : seenMiss
                         ? $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and a must-catch miss was seen — the hidden allowance ({limit:F1}) covers only misses the rechecks did not see"
                         : $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and the hidden must-catch count {window.MissesUpper:F1} is over {limit:F1}";
