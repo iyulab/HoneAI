@@ -6,6 +6,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `HoneAI.Agents` depends on `IronHive.Agent` 0.99.0 (was 0.94.0). No API of this package changed.
+
 ### Documentation
 
 - `RecheckRecord.BundleKey` says that naming bundles slows a tier's way back as well as its way up, and what to do when a consumer starts
