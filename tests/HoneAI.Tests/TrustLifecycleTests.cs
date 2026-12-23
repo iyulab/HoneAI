@@ -127,6 +127,46 @@ public class TrustLifecycleTests
         Assert.DoesNotContain(nameof(TrustTargets.HiddenMustCatchLimit), caught.Reason);
     }
 
+    private static readonly LifecyclePolicy NothingToCatch = Policy with { Targets = Policy.Targets with { NothingMustBeCaught = true } };
+
+    [Fact]
+    public void WorkDeclaredToHaveNothingToCatch_IsReleasedOnItsAgreement_AndTheReasonSaysSo()
+    {
+        var window = Cell(missUpper: null, missLower: null) with { Caught = 0, MissRate = null, MissesUpper = 25 };
+
+        var step = TrustLifecycle.Release(SliceStanding.New("v1", Start), window, true, V1, NothingToCatch, Later);
+        Assert.Equal(TrustState.Active, step.To);
+        Assert.Contains("declared to have nothing that must be caught", step.Reason);
+
+        // The other conditions stand.
+        Assert.False(TrustLifecycle.Release(SliceStanding.New("v1", Start), window with { AgreementLower = 0.9 }, true, V1, NothingToCatch, Later).Moved);
+        Assert.False(TrustLifecycle.Release(SliceStanding.New("v1", Start), window with { UpperFailures = 100 }, true, V1, NothingToCatch, Later).Moved);
+        var untaught = TrustLifecycle.Release(SliceStanding.New("v1", Start), window, false, V1, NothingToCatch, Later);
+        Assert.False(untaught.Moved);
+        Assert.Contains("name no teacher tier", untaught.Reason);
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public void AMustCatchDecisionInDeclaredWork_ReleasesNothing_AndPutsAReleasedTierBackInShadow(int caught, double missed)
+    {
+        // Rates within the limit: it is the declaration that no longer holds, not the limit that was passed.
+        var window = Cell(missesEstimated: missed) with { Caught = caught };
+
+        var release = TrustLifecycle.Release(SliceStanding.New("v1", Start), window, true, V1, NothingToCatch, Later);
+        Assert.False(release.Moved);
+        Assert.Contains(nameof(TrustTargets.NothingMustBeCaught), release.Reason);
+
+        foreach (var state in new[] { TrustState.Active, TrustState.Stable })
+        {
+            var step = TrustLifecycle.Tighten(new SliceStanding(state, Start, "v1"), window, V1, NothingToCatch, Later);
+            Assert.Equal(TrustState.Shadow, step.To);
+            Assert.False(step.AwaitsApproval);
+            Assert.Contains(nameof(TrustTargets.NothingMustBeCaught), step.Reason);
+        }
+    }
+
     /// <summary>
     /// L counts hidden must-catch decisions. A miss the rechecks saw is not hidden — a slice where none was caught
     /// (π = 1, so every settled decision was rechecked) with one seen miss and L = 8 used to be released on L, then put

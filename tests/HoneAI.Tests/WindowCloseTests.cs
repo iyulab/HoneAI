@@ -307,4 +307,24 @@ public class WindowCloseTests
         var slices = new[] { Slice(slice: "a", teacher: "llm") with { TeacherVersion = "t1" }, Slice(slice: "b", teacher: "llm") with { TeacherVersion = "t2" } };
         Assert.Throws<ArgumentException>(() => WindowClose.Run(Input(slices), Records([]), WindowCloseState.Empty));
     }
+
+    [Fact]
+    public void ACloseOfWorkDeclaredToHaveNothingToCatch_PutsTheReleaseForward_AndTheSnapshotRecordsTheDeclaration()
+    {
+        var slice = Slice() with { Caught = 0, Traffic = new SliceTraffic(10_000, 0) };
+        var records = new WindowRecords(Agreeing(), [], []);
+        var input = Input([slice]);
+        var declared = input with
+        {
+            Policy = Policy with { Lifecycle = Policy.Lifecycle with { Targets = Policy.Lifecycle.Targets with { NothingMustBeCaught = true } } },
+        };
+
+        var silent = WindowClose.Run(input, records, At(TrustState.Shadow));
+        Assert.Empty(silent.ToAsk);
+        Assert.False(silent.Step.Snapshot.NothingMustBeCaught);
+
+        var closed = WindowClose.Run(declared, records, At(TrustState.Shadow));
+        Assert.Equal(TrustState.Active, Assert.Single(closed.ToAsk).Step.To);
+        Assert.True(closed.Step.Snapshot.NothingMustBeCaught);
+    }
 }

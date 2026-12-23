@@ -6,6 +6,13 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Work that has no must-catch value by definition can say so** (`TrustTargets.NothingMustBeCaught`). A release then asks for no miss
+  condition and the recheck rate is sized by the agreement alone, where such work had to accept a number of hidden misses it does not have
+  (`HiddenMustCatchLimit`; the two together are refused). `PolicySnapshot.NothingMustBeCaught` and the reason of a release record it. It is
+  off unless set and never inferred. When a must-catch decision does turn up in a window, nothing is released and a tier that was goes back to shadow.
+
 ## [0.26.1] - 2026-12-23
 
 ### Fixed

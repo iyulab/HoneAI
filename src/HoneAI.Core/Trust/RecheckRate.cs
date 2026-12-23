@@ -52,6 +52,23 @@ public sealed record TrustTargets
     /// </summary>
     public double HiddenMustCatchLimit { get; init; }
 
+    /// <summary>
+    /// The person's statement that this work has, by definition, no answer that must be caught — picking one of hundreds of codes, where a
+    /// wrong one is a disagreement like any other. The miss condition is then left out of the release and of the recheck rate; the agreement,
+    /// the teacher's qualification, the tier above answering and the rechecks themselves stay.
+    /// <para>
+    /// Never inferred: an empty list of must-catch values may be one nobody filled in, and a window with none caught may have hidden some.
+    /// It covers every slice closed under these targets. For work that has must-catch values and a slice that rarely sees one, set
+    /// <see cref="HiddenMustCatchLimit"/> instead; the two together are refused.
+    /// </para>
+    /// <para>
+    /// The library cannot tell a wrong statement until a must-catch decision turns up (one caught, or a miss seen in a recheck). From then on the
+    /// statement does not hold: nothing is released on it, and a tier that was goes back to shadow, since its standing never
+    /// had the miss condition to meet.
+    /// </para>
+    /// </summary>
+    public bool NothingMustBeCaught { get; init; }
+
     /// <summary>How long a breach may go unseen (D) — the window a release is judged on.</summary>
     public required TimeSpan Deadline { get; init; }
 
@@ -139,7 +156,8 @@ public static class RecheckRate
         // Zero misses seen among rechecks at π bound the hidden count by ln(1/α)/π; the allowance it must fit under is the
         // rate's m·C/(1 − m) or the person's absolute limit, whichever is larger.
         var allowance = Math.Max(targets.MissLimit * traffic.Caught / (1 - targets.MissLimit), targets.HiddenMustCatchLimit);
-        var miss = allowance > 0 ? Math.Log(1 / targets.Alpha) / allowance : double.PositiveInfinity;
+        // Work declared to have nothing to catch has no miss to bound — unless some is expected after all, which contradicts it.
+        var miss = targets.NothingMustBeCaught && traffic.Caught <= 0 ? 0 : allowance > 0 ? Math.Log(1 / targets.Alpha) / allowance : double.PositiveInfinity;
         var agreement = traffic.Decisions > 0
             ? RechecksForAgreement(policy) / traffic.Decisions
             : double.PositiveInfinity;
@@ -221,6 +239,10 @@ public static class RecheckRate
         Open(targets.Power, nameof(TrustTargets.Power));
         if (!(targets.HiddenMustCatchLimit >= 0 && double.IsFinite(targets.HiddenMustCatchLimit)))
             throw new ArgumentOutOfRangeException(nameof(targets), targets.HiddenMustCatchLimit, "The hidden must-catch limit is a finite count of zero or more.");
+        if (targets.NothingMustBeCaught && targets.HiddenMustCatchLimit > 0)
+            throw new ArgumentException(
+                $"{nameof(TrustTargets.NothingMustBeCaught)} says there is no must-catch value, and {nameof(TrustTargets.HiddenMustCatchLimit)} " +
+                $"({targets.HiddenMustCatchLimit}) accepts hidden ones; set one of them.", nameof(targets));
         if (targets.Deadline <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(targets), targets.Deadline, "The deadline must be positive.");
         if (!(targets.RateFloor > 0 && targets.RateFloor <= targets.RateCeiling && targets.RateCeiling <= 1))

@@ -114,7 +114,8 @@ public sealed record LiveSignals(
 /// Release and tightening are judged by different rules, which is what keeps them from flapping and
 /// keeps the statistics honest. <b>Release</b> (<see cref="Release"/>) happens only at a window's end,
 /// on a fixed-sample test over that closed window: enough effective sample, the agreement's lower
-/// bound at p0 + ε, the miss rate's upper bound within m, a qualified teacher, the tier above
+/// bound at p0 + ε, the miss rate's upper bound within m (unless the work is declared to have nothing
+/// that must be caught, <see cref="TrustTargets.NothingMustBeCaught"/>), a qualified teacher, the tier above
 /// answering, and the minimum dwell passed. Shadow → active takes one such window; active → stable
 /// takes <see cref="LifecyclePolicy.StableWindows"/> in a row.
 /// </para>
@@ -157,12 +158,14 @@ public static class TrustLifecycle
         if (blocked is not null)
             return Stay(standing with { PassingWindows = 0 }, blocked);
 
+        // What a person approving the release reads: which condition was not asked for, and on whose word.
+        string Met(string reason) => policy.Targets.NothingMustBeCaught ? reason + "; no miss condition, as the work was declared to have nothing that must be caught" : reason;
         if (standing.State == TrustState.Shadow)
-            return Releasing(standing, new SliceStanding(TrustState.Active, now, standing.TierVersion), "window met every release condition", policy);
+            return Releasing(standing, new SliceStanding(TrustState.Active, now, standing.TierVersion), Met("window met every release condition"), policy);
 
         var passing = standing.PassingWindows + 1;
         return passing >= policy.StableWindows
-            ? Releasing(standing, new SliceStanding(TrustState.Stable, now, standing.TierVersion), $"{passing} windows in a row met every release condition", policy)
+            ? Releasing(standing, new SliceStanding(TrustState.Stable, now, standing.TierVersion), Met($"{passing} windows in a row met every release condition"), policy)
             : Stay(standing with { PassingWindows = passing }, $"{passing} of {policy.StableWindows} windows toward stable");
     }
 
@@ -186,6 +189,8 @@ public static class TrustLifecycle
         }
         if (standing.State == TrustState.Shadow)
             return Stay(standing, "shadow");
+        if (ContradictsDeclaration(running, policy.Targets))
+            return Tightening(standing, new SliceStanding(TrustState.Shadow, now, standing.TierVersion), Contradiction(running));
 
         if (signals.TeacherDisqualified || signals.TeacherVersionChanged)
         {
@@ -221,10 +226,20 @@ public static class TrustLifecycle
     }
 
     /// <summary>What to do about a slice held on the miss rate because it has no must-catch decision to take a rate of.</summary>
-    private const string NoneToCatch = $"; where there are none to catch, set {nameof(TrustTargets)}.{nameof(TrustTargets.HiddenMustCatchLimit)}";
+    private const string NoneToCatch = $"; where a slice rarely has one, set {nameof(TrustTargets)}.{nameof(TrustTargets.HiddenMustCatchLimit)}, and where the work has none by definition, {nameof(TrustTargets.NothingMustBeCaught)}";
+
+    /// <summary>A must-catch decision in the window of work declared to have none.</summary>
+    private static bool ContradictsDeclaration(LedgerCell cell, TrustTargets targets)
+        => targets.NothingMustBeCaught && (cell.Caught > 0 || cell.MissesEstimated > 0);
+
+    private static string Contradiction(LedgerCell cell)
+        => $"the work was declared to have nothing that must be caught ({nameof(TrustTargets.NothingMustBeCaught)}), and the window has a must-catch decision " +
+           $"({cell.Caught} caught, {cell.MissesEstimated:F1} missed); set a miss limit for it";
 
     private static string? ReleaseBlocker(SliceStanding standing, LedgerCell window, bool teacherQualified, LifecyclePolicy policy, DateTimeOffset now)
     {
+        if (ContradictsDeclaration(window, policy.Targets))
+            return Contradiction(window);
         var p0 = policy.Targets.Agreement;
         if (now - standing.Since < policy.MinimumDwell)
             return $"dwell {now - standing.Since} is under {policy.MinimumDwell}";
@@ -237,7 +252,7 @@ public static class TrustLifecycle
         var limit = policy.Targets.HiddenMustCatchLimit;
         var seenMiss = window.MissesEstimated > 0;
         var withinAllowance = limit > 0 && !seenMiss && window.MissesUpper is { } hidden && hidden <= limit;
-        if (!withinAllowance)
+        if (!withinAllowance && !policy.Targets.NothingMustBeCaught)
         {
             if (window.MissRateUpper is null)
                 return "no caught must-catch decision to bound the miss rate against" + (limit <= 0
@@ -251,7 +266,9 @@ public static class TrustLifecycle
                         : $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and the hidden must-catch count {window.MissesUpper:F1} is over {limit:F1}";
         }
         if (!teacherQualified)
-            return "the tier above is not qualified to teach";
+            return "the tier above is not qualified to teach" + (policy.Targets.NothingMustBeCaught
+                ? "; its qualification is a must-catch recall, which work with nothing to catch cannot show — name no teacher tier to state that it needs no measuring"
+                : "");
         if (window.UpperFailureRate > policy.MaximumUpperFailureRate)
             return $"the tier above failed {window.UpperFailureRate:P0} of rechecks (limit {policy.MaximumUpperFailureRate:P0})";
         return null;

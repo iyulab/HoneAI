@@ -108,7 +108,7 @@ foreach (var waiting in closed.Step.AwaitingApproval)
         await closer.ApproveAsync(waiting);
 ```
 
-Three settings matter on the first day:
+These settings matter on the first day:
 
 - **MLoop's request limit.** `mloop serve` limits each caller to `Serve:RateLimit:PermitsPerMinute` requests (600 by default),
   and a router calls `/predict` once per decision. A refused call is an abstention: the decision goes up to the teacher without
@@ -119,10 +119,13 @@ Three settings matter on the first day:
 - **What your windows can show.** A release needs the miss rate's upper bound under `TrustTargets.MissLimit`, and with no miss at
   all that bound still shrinks only with the must-catch items a window holds: in the reference run, some 80 a week bound it at
   2.4 % — over a 2 % limit, so the run declares 5 %. Set the limit against your traffic, or the window length.
-- **Work with nothing that must be caught.** Picking one of hundreds of codes may have no must-catch value at all, and some slices never
-  see one. There is no miss rate to bound then, and nothing is released until `TrustTargets.HiddenMustCatchLimit` says how many hidden
-  must-catch decisions a window may hold. Rechecks at a rate π can show no fewer than about 3/π, so set it above that for the smallest
-  rate you recheck at while a tier is active: 10 or more at 0.3.
+- **Work with nothing that must be caught.** Picking one of hundreds of codes may have no must-catch value at all. Say so with
+  `TrustTargets.NothingMustBeCaught`: the release then asks for no miss rate, and the snapshot and the reason of a release record that it did
+  not. It is never inferred from an empty list, and it ends when a must-catch decision turns up: the tier goes back to shadow. A
+  teacher qualifies by its recall of must-catch plants, which such work has none of, so name no `TeacherTierId`.
+- **A slice that rarely sees one.** There is no miss rate to bound where none was caught, and nothing is released until
+  `TrustTargets.HiddenMustCatchLimit` says how many hidden must-catch decisions a window may hold. Rechecks at a rate π can show no fewer
+  than about 3/π, so set it above that for the smallest rate you recheck at while a tier is active: 10 or more at 0.3.
 
 ### A ladder of tiers (`TieredRouter`)
 
