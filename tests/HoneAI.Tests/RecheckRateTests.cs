@@ -238,6 +238,69 @@ public class RecheckBudgetTests
     }
 
     [Fact]
+    public void ABacklogLargerThanThePool_ShrinksWhileOnlyTheFloorsAreDrawn_AndIsNotOverBudget()
+    {
+        // Capacity 3,700 a window, 7,658 owed, floors that draw 2,192: what is drawn is under what is judged, so the backlog shrinks.
+        var allocation = RecheckBudget.Allocate(3_700, [new BudgetRequest("a", 548_000, Need(0.2), null)], rateFloor: 0.004, new RecheckBacklog(7_658, 1));
+
+        Assert.Equal(0.004, allocation.Grants[0].Rate, 9);
+        Assert.False(allocation.Grants[0].Funded);
+        Assert.False(allocation.OverBudget);
+        Assert.Equal(3_700, allocation.Reserved, 6);
+        Assert.Equal(2_192 - 3_700, allocation.BacklogChange, 6);
+        Assert.Equal(7_658 / (3_700 - 2_192.0), allocation.WindowsToClear!.Value, 6);
+    }
+
+    [Fact]
+    public void ABacklogsShare_IsSetAsideBeforeNewDrawsAreFunded()
+    {
+        BudgetRequest[] asks = [new BudgetRequest("a", 1_000, Need(0.9), null)];
+
+        // 600 owed over three windows: 200 of the 500 a window go to it, 300 to new draws.
+        var allocation = RecheckBudget.Allocate(500, asks, rateFloor: 0.01, new RecheckBacklog(600, 3));
+        Assert.Equal(300, allocation.Spent, 6);
+        Assert.Equal(200, allocation.Reserved, 6);
+        Assert.Equal(-200, allocation.BacklogChange, 6);
+        Assert.Equal(3, allocation.WindowsToClear!.Value, 6);
+
+        // Without one, nothing is set aside and nothing is owed.
+        var none = RecheckBudget.Allocate(500, asks, rateFloor: 0.01);
+        Assert.Equal((500, 0, 0), (none.Spent, none.Reserved, none.Owed));
+        Assert.Equal(0, none.WindowsToClear);
+    }
+
+    [Fact]
+    public void ABacklogGrowing_IsNeverGone_AndOneSmallerThanTheSpareCapacityIsNotOverpaid()
+    {
+        var growing = RecheckBudget.Allocate(5, [new BudgetRequest("a", 1_000, Need(0.2), null)], rateFloor: 0.01, new RecheckBacklog(100, 1));
+        Assert.True(growing.OverBudget);
+        Assert.Equal(5, growing.BacklogChange, 6);
+        Assert.Null(growing.WindowsToClear);
+
+        var small = RecheckBudget.Allocate(1_000, [new BudgetRequest("a", 1_000, Need(0.1), null)], rateFloor: 0.01, new RecheckBacklog(50, 1));
+        Assert.True(small.Grants[0].Funded);
+        Assert.Equal(-50, small.BacklogChange, 6);
+    }
+
+    [Theory]
+    [InlineData(-1, 1)]
+    [InlineData(double.NaN, 1)]
+    [InlineData(10, 0)]
+    [InlineData(10, double.PositiveInfinity)]
+    public void ABacklogThatIsNotACountOverWindows_IsRefused(double owed, double windows)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => RecheckBudget.Allocate(10, [new BudgetRequest("a", 1, Need(0.5), null)], 0.01, new RecheckBacklog(owed, windows)));
+
+    [Fact]
+    public void ASliceWithItsOwnFloor_KeepsThatOne()
+    {
+        var allocation = RecheckBudget.Allocate(0,
+            [new BudgetRequest("a", 1_000, Need(0.5), null), new BudgetRequest("b", 1_000, Need(0.5), null) { RateFloor = 0.05 }], rateFloor: 0.01);
+
+        Assert.Equal([0.01, 0.05], allocation.Grants.Select(g => g.Rate));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RecheckBudget.Allocate(0, [new BudgetRequest("a", 1, Need(0.5), null) { RateFloor = 0 }], 0.01));
+    }
+
+    [Fact]
     public void ASliceAskingTwice_IsRefused()
         => Assert.Throws<ArgumentException>(() => RecheckBudget.Allocate(10,
             [new BudgetRequest("a", 1, Need(0.5), null), new BudgetRequest("a", 1, Need(0.5), null)], 0.01));

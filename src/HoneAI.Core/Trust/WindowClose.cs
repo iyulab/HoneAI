@@ -65,6 +65,13 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// <summary>A new tier version was shown no worse than the one it replaces (<see cref="LiveSignals.VersionProvenNoWorse"/>).</summary>
     public bool VersionProvenNoWorse { get; init; }
 
+    /// <summary>
+    /// The rules this tier moves by in this slice, where they are not the close's (<see cref="ControllerPolicy.Lifecycle"/>); null follows
+    /// the close's. On a ladder the middle tiers see what the ones below let through — fewer decisions, and harder ones — so the sample a window
+    /// must reach, or the promise itself, may need to be another there. The window's length and its confidence stay the close's.
+    /// </summary>
+    public LifecyclePolicy? Lifecycle { get; init; }
+
     /// <summary>A person's hold on the slice.</summary>
     public SliceFreeze? Freeze { get; init; }
 
@@ -111,6 +118,12 @@ public sealed record WindowCloseInput
 
     /// <summary>The floor a teacher must clear.</summary>
     public required TeacherPolicy Teacher { get; init; }
+
+    /// <summary>
+    /// Rechecks each pool already owes — drawn, and not judged yet — by pool (<see cref="RecheckBacklog"/>). Their share comes out of the
+    /// pool before new rechecks above the floors are funded; give the pool's whole capacity as its budget, not what is left after them.
+    /// </summary>
+    public IReadOnlyDictionary<string, RecheckBacklog> Backlogs { get; init; } = new Dictionary<string, RecheckBacklog>();
 
     /// <summary>The learning tiers whose retraining is judged.</summary>
     public IReadOnlyList<LearnerWindow> Learners { get; init; } = [];
@@ -244,6 +257,21 @@ public sealed record WindowCloseState
 /// <param name="Cell">The plants' cell.</param>
 public sealed record TeacherOutcome(string TierId, bool Qualified, bool WasQualified, bool Disqualified, TeacherCell Cell);
 
+/// <summary>
+/// A slice's window in which rechecks were judged by a tier that is not the teacher the slice declares, or by one the record does not name.
+/// They count toward the slice's agreement and miss rate like any other; what stands behind the declared teacher (its plants, its
+/// qualification) does not stand behind them. On a ladder of three tiers this is what happens while a middle tier settles: the lowest tier's shadow
+/// answers are then compared with the middle tier's, and two tiers that learned from the same data can agree on the same mistakes.
+/// </summary>
+/// <param name="TierId">The tier rechecked.</param>
+/// <param name="SliceKey">The slice.</param>
+/// <param name="TeacherTierId">The teacher the slice declares (<see cref="WindowSlice.TeacherTierId"/>).</param>
+/// <param name="Judged">Rechecks of the window the tier above answered, whoever it was.</param>
+/// <param name="ByTier">Of those, how many each other tier judged, by <see cref="RecheckRecord.CheckedBy"/>.</param>
+/// <param name="Unnamed">Of those, how many do not say who judged them.</param>
+public sealed record OtherCheckers(
+    string TierId, string SliceKey, string TeacherTierId, int Judged, IReadOnlyDictionary<string, int> ByTier, int Unnamed);
+
 /// <summary>The retraining decision for a learning tier — what to do is the consumer's (<see cref="IModelLifecycle.StartAsync"/>).</summary>
 public sealed record RetrainOutcome(string TierId, RetrainDecision Decision);
 
@@ -260,6 +288,12 @@ public sealed record WindowCloseResult(
     /// declined, is in <see cref="ControllerStep.AwaitingApproval"/> (the judgement still stands) but not here, so a person is not asked twice.
     /// </summary>
     public IReadOnlyList<SliceOutcome> ToAsk { get; init; } = [];
+
+    /// <summary>
+    /// The slices whose rechecks were not all judged by the teacher they declare. It changes no judgement of this close; read it before a
+    /// release of such a slice is approved.
+    /// </summary>
+    public IReadOnlyList<OtherCheckers> CheckedByOthers { get; init; } = [];
 }
 
 /// <summary>
@@ -324,6 +358,7 @@ public static partial class WindowClose
         }
 
         var windows = new List<SliceWindow>(input.Slices.Count);
+        var others = new List<OtherCheckers>();
         foreach (var slice in input.Slices)
         {
             bool OfThisSlice(string tierId, string sliceKey) => tierId == slice.TierId && sliceKey == slice.SliceKey;
@@ -344,6 +379,8 @@ public static partial class WindowClose
                     sentUp: slice.SentUpSampled ? records.SentUp : null)
                 : null;
             var teacher = slice.TeacherTierId is { } id ? teachers[id] : null;
+            if (CheckedByOthersThan(slice, records.Rechecks, from, input.Now) is { } mixed)
+                others.Add(mixed);
             var versionChanged = TeacherVersions.AnyNewVersion(
                 records.PreviousRechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))
                     .Concat(records.PreviousSentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))),
@@ -354,6 +391,7 @@ public static partial class WindowClose
             windows.Add(new SliceWindow(slice.TierId, slice.SliceKey, slice.Pool, standing, cell, teacher?.Qualified ?? true, signals, slice.Traffic)
             {
                 TightenWindow = tightenCell,
+                Lifecycle = slice.Lifecycle,
                 OtherKnobRates = slice.OtherKnobRates,
                 Freeze = slice.Freeze,
                 Selection = slice.Selection,
@@ -363,7 +401,7 @@ public static partial class WindowClose
             });
         }
 
-        var step = TrustController.Close(input.Version, input.Now, windows, input.Policy, input.SliceKeyVersion);
+        var step = TrustController.Close(input.Version, input.Now, windows, input.Policy, input.SliceKeyVersion, input.Backlogs);
 
         var standings = state.Standings.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         foreach (var outcome in step.Slices)
@@ -408,6 +446,20 @@ public static partial class WindowClose
 
         return new WindowCloseResult(step, [.. teachers.Values], retrains,
             new WindowCloseState { Standings = standings, QualifiedTeachers = qualified, Calls = calls, ClosedAt = input.Now })
-        { ToAsk = toAsk };
+        { ToAsk = toAsk, CheckedByOthers = others };
+    }
+
+    private static OtherCheckers? CheckedByOthersThan(WindowSlice slice, IReadOnlyList<RecheckRecord> rechecks, DateTimeOffset from, DateTimeOffset to)
+    {
+        if (slice.TeacherTierId is not { } teacher)
+            return null;
+        var judged = rechecks.Where(r => r.TierId == slice.TierId && r.SliceKey == slice.SliceKey && r.DecidedAt >= from && r.DecidedAt < to
+            && r.Blind && r.Outcome != RecheckOutcome.UpperFailed).ToList();
+        var byTier = judged.Where(r => r.CheckedBy is not null && r.CheckedBy != teacher).GroupBy(r => r.CheckedBy!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var unnamed = judged.Count(r => r.CheckedBy is null);
+        return byTier.Count == 0 && unnamed == 0
+            ? null
+            : new OtherCheckers(slice.TierId, slice.SliceKey, teacher, judged.Count, byTier, unnamed);
     }
 }

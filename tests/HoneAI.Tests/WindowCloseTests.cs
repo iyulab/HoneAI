@@ -321,10 +321,87 @@ public class WindowCloseTests
 
         var silent = WindowClose.Run(input, records, At(TrustState.Shadow));
         Assert.Empty(silent.ToAsk);
-        Assert.False(silent.Step.Snapshot.NothingMustBeCaught);
+        Assert.False(Assert.Single(silent.Step.Snapshot.Entries).NothingMustBeCaught);
 
         var closed = WindowClose.Run(declared, records, At(TrustState.Shadow));
         Assert.Equal(TrustState.Active, Assert.Single(closed.ToAsk).Step.To);
-        Assert.True(closed.Step.Snapshot.NothingMustBeCaught);
+        Assert.True(Assert.Single(closed.Step.Snapshot.Entries).NothingMustBeCaught);
+    }
+
+    [Fact]
+    public void ASliceWithItsOwnRules_IsJudgedByThem_AndItsNeighbourByTheCloses()
+    {
+        // 100 agreeing rechecks: under the close's 300, over the 50 the middle tier's slice asks for.
+        var fewer = Policy.Lifecycle with
+        {
+            MinimumEffectiveSample = 50,
+            Targets = Policy.Lifecycle.Targets with { Agreement = 0.9, NothingMustBeCaught = true },
+        };
+        var none = new SliceTraffic(10_000, 0);
+        var slices = new[]
+        {
+            Slice("low") with { Caught = 0, Traffic = none },
+            Slice("middle") with { Caught = 0, Traffic = none, Lifecycle = fewer },
+        };
+        var state = At(TrustState.Shadow, tier: "low") with
+        {
+            Standings = new Dictionary<string, SliceStanding>
+            {
+                [WindowCloseState.Key("low", "s")] = new(TrustState.Shadow, Start, "v1"),
+                [WindowCloseState.Key("middle", "s")] = new(TrustState.Shadow, Start, "v1"),
+            },
+        };
+
+        var closed = WindowClose.Run(Input(slices), Records([.. Agreeing("low", count: 100), .. Agreeing("middle", count: 100)]), state);
+
+        Assert.Equal(["middle"], closed.ToAsk.Select(o => o.TierId));
+        var entries = closed.Step.Snapshot.Entries.ToDictionary(e => e.TierId);
+        Assert.True(entries["middle"].NothingMustBeCaught);
+        Assert.False(entries["low"].NothingMustBeCaught);
+    }
+
+    [Fact]
+    public void RechecksJudgedByATierThatIsNotTheDeclaredTeacher_AreReported_AndChangeNoJudgement()
+    {
+        var slice = Slice(teacher: "record");
+        var plants = Plants("record", caught: 100, missed: 0);
+        List<RecheckRecord> byTeacher = Agreeing(checkedBy: "record");
+        List<RecheckRecord> mixed = [.. byTeacher.Select((r, i) => i < 150 ? r with { CheckedBy = "middle" } : i < 160 ? r with { CheckedBy = null } : r)];
+        // Outside the window, unanswered or not blind: none of them is a judgement the ledger counts.
+        mixed.AddRange(Agreeing(checkedBy: "middle", at: Start, count: 5));
+        mixed.Add(byTeacher[0] with { DecisionId = "failed", CheckedBy = "middle", Outcome = RecheckOutcome.UpperFailed });
+        mixed.Add(byTeacher[0] with { DecisionId = "seen", CheckedBy = "middle", Blind = false });
+        var state = At(TrustState.Shadow, teacherQualified: true, teacher: "record");
+
+        var clean = WindowClose.Run(Input([slice]), Records(byTeacher, plants: plants), state);
+        Assert.Empty(clean.CheckedByOthers);
+
+        var closed = WindowClose.Run(Input([slice]), Records(mixed, plants: plants), state);
+        var others = Assert.Single(closed.CheckedByOthers);
+        Assert.Equal(("ml", "s", "record", 400, 10), (others.TierId, others.SliceKey, others.TeacherTierId, others.Judged, others.Unnamed));
+        Assert.Equal(new KeyValuePair<string, int>("middle", 150), Assert.Single(others.ByTier));
+        Assert.Equal(clean.ToAsk.Select(o => o.Step.To), closed.ToAsk.Select(o => o.Step.To));
+
+        // A slice that declares no teacher has nobody to be other than.
+        Assert.Empty(WindowClose.Run(Input([Slice()]), Records(mixed), At(TrustState.Shadow)).CheckedByOthers);
+    }
+
+    [Fact]
+    public void WhatAPoolOwes_ComesOutOfItBeforeAStableTierIsFunded()
+    {
+        var input = Input([Slice()]);
+        var free = WindowClose.Run(input, Records(Agreeing()), At(TrustState.Stable)).Step.Pools["tenant-a"];
+        Assert.Equal((0, 0), (free.Owed, free.Reserved));
+
+        // The pool holds 20,000 a window and owes 39,000 to be worked off in two: 500 are left for new draws.
+        var owing = WindowClose.Run(input with { Backlogs = new Dictionary<string, RecheckBacklog> { ["tenant-a"] = new(39_000, 2) } },
+            Records(Agreeing()), At(TrustState.Stable)).Step.Pools["tenant-a"];
+        Assert.Equal(500, owing.Spent, 6);
+        Assert.True(owing.Spent < free.Spent);
+        Assert.Equal(-19_500, owing.BacklogChange, 6);
+        Assert.Equal(2, owing.WindowsToClear!.Value, 6);
+
+        Assert.Throws<ArgumentException>(() => WindowClose.Run(input with { Backlogs = new Dictionary<string, RecheckBacklog> { ["elsewhere"] = new(1, 1) } },
+            Records(Agreeing()), At(TrustState.Stable)));
     }
 }

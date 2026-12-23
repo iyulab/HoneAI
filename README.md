@@ -120,7 +120,7 @@ These settings matter on the first day:
   all that bound still shrinks only with the must-catch items a window holds: in the reference run, some 80 a week bound it at
   2.4 % — over a 2 % limit, so the run declares 5 %. Set the limit against your traffic, or the window length.
 - **Work with nothing that must be caught.** Picking one of hundreds of codes may have no must-catch value at all. Say so with
-  `TrustTargets.NothingMustBeCaught`: the release then asks for no miss rate, and the snapshot and the reason of a release record that it did
+  `TrustTargets.NothingMustBeCaught`: the release then asks for no miss rate, and the slice's snapshot entry and the reason of a release record that it did
   not. It is never inferred from an empty list, and it ends when a must-catch decision turns up: the tier goes back to shadow. A
   teacher qualifies by its recall of must-catch plants, which such work has none of, so name no `TeacherTierId`.
 - **A slice that rarely sees one.** There is no miss rate to bound where none was caught, and nothing is released until
@@ -218,7 +218,9 @@ A tier earns the right to settle a slice from rechecks, not from its own confide
 3. **Rate** — `RecheckRate.Solve` derives the recheck probability a stable tier needs from what you
    promise (`TrustTargets`: agreement, detectable drop, miss limit, deadline) and the slice's traffic.
 4. **Pool** — `RecheckBudget.Allocate` shares the tier above's capacity, floors first, the largest
-   possible misses next.
+   possible misses next. Rechecks drawn earlier and still waiting go in as a `RecheckBacklog` (`WindowCloseInput.Backlogs`), not out of
+   the budget: their share is set aside before new draws are funded. `BudgetAllocation.OverBudget` says more is drawn than can be judged;
+   `BacklogChange` and `WindowsToClear` say whether the waiting ones shrink, and when they are gone.
 5. **Snapshot** — `PolicySnapshotIssuer.Issue` writes the `PolicySnapshot` the router judges by,
    each entry saying what set its rate.
 
@@ -248,6 +250,18 @@ those only by sample — one queue over settled and sent-up decisions alike (`Po
 `SentUpSampled` on the slice, keep `PoolAccount.SentUp` in an `ISentUpRecheckStore` beside the rechecks, and give that
 store to the closer. The slice is then computed from the sample, an empty one included; passing the seen ones as
 `Caught` instead would weight the misses by 1/π and not the confirmations.
+
+**A ladder of three tiers or more.** Two things a close does not do for you:
+
+- *Who judged the rechecks.* The lowest tier's shadow answers are compared with whatever tier settled the decision. While a middle tier settles,
+  that is the middle tier and not the `TeacherTierId` you declared, and two tiers that learned from the same data can agree on the same mistakes. The
+  close counts such rechecks like any other and reports them in `WindowCloseResult.CheckedByOthers`: read it before you approve a release.
+- *What reaches a middle tier changes when the tier below does.* Once the lower tier settles, the one above sees only what was let through: fewer
+  decisions, and harder ones. Its standing was earned on the old mix. At the close after a lower tier's state changed, pass `WindowSlice.Drifted = true` for
+  the tier above it: a stable one goes back to active and is rechecked at the active rate, an active one stays. If you list that tier in
+  `Learners`, the same flag also counts toward retraining it. Where the middle tier's windows are too thin for
+  the close's `MinimumEffectiveSample`, give it its own rules in `WindowSlice.Lifecycle`: a smaller sample shows less, so lower it only as far as the
+  interval still says what you need.
 
 A person can hold a slice: pass `SliceWindow.Freeze` (`SliceFreeze` — who, when, why, and the lowest rate a stable
 slice may be rechecked at) and the controller stops releasing it — no step toward active or stable, no window counted
@@ -304,7 +318,7 @@ Three different names stand for "who", and only some are keys the ledger keeps:
 
 - `TierId` — on the item, the hold and the response — is the tier that **settled** the decision: the one being measured,
   and the key trust is kept under with the slice. It must be the id the router gave that decision.
-- `CheckedBy` is the tier that **judged** (a rung of people, say). It is copied onto the recheck record; nothing reads it as a key.
+- `CheckedBy` is the tier that **judged** (a rung of people, say). It is copied onto the recheck record; nothing reads it as a key, and a close reports the ones that are not the declared teacher (`CheckedByOthers`).
 - A person is `ReviewerKey` in the pool (the hold and the response are keyed on it) and `JudgeVerdict.JudgedBy` in the
   ledger: a `JudgeIdentity` is the tier id plus that, and trust is measured per identity. The planted, repeated and
   second-opinion answers reach the ledger through `PoolAnswers.Result(shown, checker, verdict, at)`, where `checker` is

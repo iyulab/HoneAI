@@ -10,8 +10,19 @@ All notable changes to HoneAI are documented here. The format follows
 
 - **Work that has no must-catch value by definition can say so** (`TrustTargets.NothingMustBeCaught`). A release then asks for no miss
   condition and the recheck rate is sized by the agreement alone, where such work had to accept a number of hidden misses it does not have
-  (`HiddenMustCatchLimit`; the two together are refused). `PolicySnapshot.NothingMustBeCaught` and the reason of a release record it. It is
-  off unless set and never inferred. When a must-catch decision does turn up in a window, nothing is released and a tier that was goes back to shadow.
+  (`HiddenMustCatchLimit`; the two together are refused). The slice's entry in the snapshot (`PolicyEntry.NothingMustBeCaught`) and the reason of a
+  release record it. It is off unless set and never inferred. When a must-catch decision does turn up in a window, nothing is released and a tier
+  that was goes back to shadow.
+- **A pool that already owes rechecks can say so** (`RecheckBacklog`: how many wait, over how many windows to work them off; an argument of
+  `RecheckBudget.Allocate`, `WindowCloseInput.Backlogs` by pool). Their share comes out of the pool before new draws above the floors are funded. The
+  allocation answers two questions apart: whether the floors cost more than the pool holds (`OverBudget`, as before) and where the backlog goes
+  (`BacklogChange`, `WindowsToClear`). A consumer that took the backlog out of the budget itself read `OverBudget` while its backlog was shrinking:
+  give the whole capacity and the backlog instead.
+- **A tier in a slice can move by rules of its own** (`WindowSlice.Lifecycle`, `SliceWindow.Lifecycle`; the close's policy where none is given) — on a
+  ladder a middle tier sees fewer and harder decisions than the lowest. The window's length and confidence stay one per close. `BudgetRequest.RateFloor`
+  carries a slice's own floor.
+- **A close reports the slices whose rechecks were judged by a tier other than the declared teacher** (`WindowCloseResult.CheckedByOthers`): how many,
+  by whom, and how many name nobody. No judgement changes.
 
 ## [0.26.1] - 2026-12-23
 

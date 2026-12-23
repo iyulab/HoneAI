@@ -58,7 +58,8 @@ public sealed record TrustTargets
     /// the teacher's qualification, the tier above answering and the rechecks themselves stay.
     /// <para>
     /// Never inferred: an empty list of must-catch values may be one nobody filled in, and a window with none caught may have hidden some.
-    /// It covers every slice closed under these targets. For work that has must-catch values and a slice that rarely sees one, set
+    /// It covers every slice closed under these targets; to state it for one slice, give that slice its own policy
+    /// (<see cref="WindowSlice.Lifecycle"/>). For work that has must-catch values and a slice that rarely sees one, set
     /// <see cref="HiddenMustCatchLimit"/> instead; the two together are refused.
     /// </para>
     /// <para>
@@ -260,7 +261,32 @@ public static class RecheckRate
 /// bound times its must-catch volume. <c>null</c> for a slice not yet measured, which ranks first:
 /// the bound of what is unknown is large, so a new slice is funded before a known one.
 /// </param>
-public sealed record BudgetRequest(string SliceKey, double Decisions, RecheckRateChoice Need, double? MissExposure);
+public sealed record BudgetRequest(string SliceKey, double Decisions, RecheckRateChoice Need, double? MissExposure)
+{
+    /// <summary>The floor this slice keeps, where its policy sets another than the pool's; null keeps the pool's.</summary>
+    public double? RateFloor { get; init; }
+}
+
+/// <summary>
+/// Rechecks a pool already owes: drawn in earlier windows and not judged yet. An allocation that leaves them out hands the whole
+/// capacity to new draws, so what is drawn equals what is judged and the backlog never shrinks.
+/// </summary>
+/// <param name="Owed">How many wait.</param>
+/// <param name="Windows">Over how many windows to work them off — 1 clears them in the next window, if the pool holds that many.</param>
+public sealed record RecheckBacklog(double Owed, double Windows)
+{
+    internal double PerWindow
+    {
+        get
+        {
+            if (!(Owed >= 0 && double.IsFinite(Owed)))
+                throw new ArgumentOutOfRangeException(nameof(Owed), Owed, "The rechecks owed are a finite count of zero or more.");
+            if (!(Windows > 0 && double.IsFinite(Windows)))
+                throw new ArgumentOutOfRangeException(nameof(Windows), Windows, "The backlog is worked off over more than zero windows.");
+            return Owed / Windows;
+        }
+    }
+}
 
 /// <summary>A slice's share of the pool.</summary>
 /// <param name="SliceKey">The slice.</param>
@@ -270,11 +296,37 @@ public sealed record BudgetRequest(string SliceKey, double Decisions, RecheckRat
 /// <param name="SetBy">The term that set the rate, or <see cref="RateTerm.Budget"/> when the pool ran short.</param>
 public sealed record BudgetGrant(string SliceKey, double Rate, double Rechecks, bool Funded, string SetBy);
 
-/// <summary>How one pool's rechecks were shared, and whether the floors alone overran it.</summary>
+/// <summary>How one pool's rechecks were shared, whether the floors alone overran it, and where its backlog goes.</summary>
+/// <param name="Grants">Each slice's share.</param>
+/// <param name="Spent">New rechecks drawn per window.</param>
+/// <param name="Budget">Rechecks the tier above can judge per window — all of it, what is set aside for a backlog included.</param>
 public sealed record BudgetAllocation(IReadOnlyList<BudgetGrant> Grants, double Spent, double Budget)
 {
-    /// <summary>The floors every slice keeps cost more than the pool holds — the floors were kept.</summary>
+    /// <summary>
+    /// More is drawn than the pool holds: the floors every slice keeps cost more than that, and they were kept. From one window to the next
+    /// the rechecks waiting then grow. False while a backlog shrinks, however large it is.
+    /// </summary>
     public bool OverBudget => Spent > Budget + 1e-9;
+
+    /// <summary>The rechecks already owed (<see cref="RecheckBacklog.Owed"/>); 0 when no backlog was given.</summary>
+    public double Owed { get; init; }
+
+    /// <summary>
+    /// How many rechecks per window were set aside for the backlog before anything new was funded. The floors are kept beside it, so
+    /// where they do not fit in the rest, less than this is worked off (<see cref="BacklogChange"/>).
+    /// </summary>
+    public double Reserved { get; init; }
+
+    /// <summary>
+    /// How the backlog moves in the next window if the traffic comes as expected: what is drawn less what can be judged. Negative while it
+    /// shrinks, and never by more than is owed.
+    /// </summary>
+    public double BacklogChange => Math.Max(-Owed, Spent - Budget);
+
+    /// <summary>
+    /// Windows until nothing is owed at this window's rates: 0 when nothing is, null when the backlog does not shrink.
+    /// </summary>
+    public double? WindowsToClear => Owed <= 0 ? 0 : Budget - Spent > 1e-9 ? Owed / (Budget - Spent) : null;
 }
 
 /// <summary>
@@ -288,24 +340,36 @@ public sealed record BudgetAllocation(IReadOnlyList<BudgetGrant> Grants, double 
 /// slice is funded in full before the next is considered, and the last one funded may get part of
 /// its need. A shortfall leaves slices unfunded, which keeps them with the tier above: the pool
 /// leans toward quality, never toward settling unverified. Planting budget is a separate pool.
+/// <para>
+/// Rechecks drawn earlier and still waiting are given as a <see cref="RecheckBacklog"/>: its share per window comes out of the pool before
+/// anything above the floors is funded, and the allocation says whether the backlog shrinks and when it is gone
+/// (<see cref="BudgetAllocation.BacklogChange"/>). Do not take it out of the budget as well.
+/// </para>
 /// </remarks>
 public static class RecheckBudget
 {
     /// <summary>Shares <paramref name="budget"/> rechecks per window among <paramref name="requests"/>.</summary>
-    public static BudgetAllocation Allocate(double budget, IReadOnlyList<BudgetRequest> requests, double rateFloor)
+    /// <param name="budget">Rechecks the tier above can judge per window.</param>
+    /// <param name="requests">The slices asking.</param>
+    /// <param name="rateFloor">The floor every slice keeps, unless it states its own (<see cref="BudgetRequest.RateFloor"/>).</param>
+    /// <param name="backlog">Rechecks already owed; null when none are, or when the budget is net of them.</param>
+    public static BudgetAllocation Allocate(double budget, IReadOnlyList<BudgetRequest> requests, double rateFloor, RecheckBacklog? backlog = null)
     {
         ArgumentNullException.ThrowIfNull(requests);
         if (budget < 0 || double.IsNaN(budget))
             throw new ArgumentOutOfRangeException(nameof(budget), budget, "The budget cannot be negative.");
         if (!(rateFloor > 0 && rateFloor <= 1))
             throw new ArgumentOutOfRangeException(nameof(rateFloor), rateFloor, "The floor lies in (0, 1].");
+        if (requests.FirstOrDefault(r => r.RateFloor is { } own && !(own > 0 && own <= 1)) is { } floorless)
+            throw new ArgumentOutOfRangeException(nameof(requests), floorless.RateFloor, $"The floor of slice '{floorless.SliceKey}' lies in (0, 1].");
         if (requests.GroupBy(r => r.SliceKey, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
             throw new ArgumentException($"Slice '{repeated.Key}' asks twice.", nameof(requests));
+        var reserved = Math.Min(budget, backlog?.PerWindow ?? 0);
 
-        var rates = requests.ToDictionary(r => r.SliceKey, r => Math.Min(rateFloor, r.Need.Rate), StringComparer.Ordinal);
+        var rates = requests.ToDictionary(r => r.SliceKey, r => Math.Min(r.RateFloor ?? rateFloor, r.Need.Rate), StringComparer.Ordinal);
         var spent = requests.Sum(r => rates[r.SliceKey] * r.Decisions);
 
-        var left = budget - spent;
+        var left = budget - reserved - spent;
         foreach (var r in requests.OrderByDescending(r => r.MissExposure ?? double.PositiveInfinity).ThenBy(r => r.SliceKey, StringComparer.Ordinal))
         {
             if (left <= 0)
@@ -327,6 +391,6 @@ public static class RecheckBudget
             var funded = rate >= r.Need.Rate - 1e-12;
             return new BudgetGrant(r.SliceKey, rate, rate * r.Decisions, funded, funded ? r.Need.SetBy : RateTerm.Budget);
         }).ToList();
-        return new BudgetAllocation(grants, spent, budget);
+        return new BudgetAllocation(grants, spent, budget) { Owed = backlog?.Owed ?? 0, Reserved = reserved };
     }
 }

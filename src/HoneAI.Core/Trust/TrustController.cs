@@ -55,6 +55,9 @@ public sealed record SliceWindow(
     /// </summary>
     public LedgerCell? TightenWindow { get; init; }
 
+    /// <summary>The rules this slice moves by, where they are not the controller's (<see cref="ControllerPolicy.Lifecycle"/>); null follows the controller's.</summary>
+    public LifecyclePolicy? Lifecycle { get; init; }
+
     /// <summary>A person's hold on the slice (<see cref="SliceFreeze"/>); null when it is not frozen.</summary>
     public SliceFreeze? Freeze { get; init; }
 
@@ -82,7 +85,7 @@ public sealed record SliceWindow(
 }
 
 /// <summary>Everything the controller applies. People set all of it.</summary>
-/// <param name="Lifecycle">How standings move.</param>
+/// <param name="Lifecycle">How standings move, in every slice that states no rules of its own (<see cref="SliceWindow.Lifecycle"/>).</param>
 /// <param name="Issue">How snapshots are issued.</param>
 /// <param name="PoolBudgets">Rechecks per window each pool holds.</param>
 public sealed record ControllerPolicy(LifecyclePolicy Lifecycle, IssuePolicy Issue, IReadOnlyDictionary<string, double> PoolBudgets);
@@ -129,14 +132,22 @@ public sealed record ControllerStep(PolicySnapshot Snapshot, IReadOnlyList<Slice
 /// Active tiers draw at the active rate, and those rechecks come out of their pool first; stable
 /// tiers share the rest, the largest possible misses first. A tier's possible misses are read from
 /// its window: the miss-rate upper bound u over C caught decisions bounds the misses at u·C/(1 − u);
-/// a tier without the bound is unmeasured and is funded first.
+/// a tier without the bound is unmeasured and is funded first. What a pool already owes (<see cref="RecheckBacklog"/>) is
+/// worked off out of what the active tiers leave.
 /// </para>
 /// </remarks>
 public static class TrustController
 {
     /// <summary>Closes the window ending at <paramref name="now"/> and issues snapshot <paramref name="version"/>.</summary>
+    /// <param name="version">The snapshot version.</param>
+    /// <param name="now">The window's end.</param>
+    /// <param name="slices">Every tier in every slice that closes.</param>
+    /// <param name="policy">What the controller applies.</param>
+    /// <param name="sliceKeyVersion">The version of the slice key.</param>
+    /// <param name="backlogs">Rechecks each pool already owes, by pool; a pool without one owes none.</param>
     public static ControllerStep Close(
-        string version, DateTimeOffset now, IReadOnlyList<SliceWindow> slices, ControllerPolicy policy, string? sliceKeyVersion = null)
+        string version, DateTimeOffset now, IReadOnlyList<SliceWindow> slices, ControllerPolicy policy, string? sliceKeyVersion = null,
+        IReadOnlyDictionary<string, RecheckBacklog>? backlogs = null)
     {
         ArgumentNullException.ThrowIfNull(slices);
         ArgumentNullException.ThrowIfNull(policy);
@@ -144,16 +155,19 @@ public static class TrustController
             throw new ArgumentException($"Tier '{repeated.Key.TierId}' in slice '{repeated.Key.SliceKey}' is closed twice.", nameof(slices));
         if (slices.Select(s => s.Pool).FirstOrDefault(p => !policy.PoolBudgets.ContainsKey(p)) is { } unknown)
             throw new ArgumentException($"Pool '{unknown}' has no budget.", nameof(slices));
+        if (backlogs?.Keys.FirstOrDefault(p => !policy.PoolBudgets.ContainsKey(p)) is { } owing)
+            throw new ArgumentException($"Pool '{owing}' has a backlog and no budget.", nameof(backlogs));
 
         var judged = slices.Select(s =>
         {
             s.Freeze?.Validate();
-            var step = TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, policy.Lifecycle, now, s.TightenWindow);
+            var lifecycle = s.Lifecycle ?? policy.Lifecycle;
+            var step = TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, lifecycle, now, s.TightenWindow);
             var held = s.Freeze is not null && Loosens(s.Standing, step.Standing);
             if (held)
                 step = new StandingChange(s.Standing.State, s.Standing.State, $"{s.Freeze!.Describe()}; held: {step.Reason}", false, s.Standing);
             var committed = step.AwaitsApproval ? s.Standing : step.Standing;
-            return (Slice: s, Step: step, Committed: committed, Need: RecheckRate.Solve(policy.Lifecycle, s.Traffic), Held: held);
+            return (Slice: s, Step: step, Committed: committed, Need: RecheckRate.Solve(lifecycle, s.Traffic), Held: held, Targets: lifecycle.Targets);
         }).ToList();
 
         var pools = new Dictionary<string, BudgetAllocation>(StringComparer.Ordinal);
@@ -163,9 +177,10 @@ public static class TrustController
             var activeSpend = pool.Where(j => j.Committed.State == TrustState.Active)
                 .Sum(j => policy.Issue.ActiveRate * j.Slice.Traffic.Decisions);
             var requests = pool.Where(j => j.Committed.State == TrustState.Stable)
-                .Select(j => new BudgetRequest(Key(j.Slice), j.Slice.Traffic.Decisions, j.Need, Exposure(j.Slice.Window)))
+                .Select(j => new BudgetRequest(Key(j.Slice), j.Slice.Traffic.Decisions, j.Need, Exposure(j.Slice.Window)) { RateFloor = j.Targets.RateFloor })
                 .ToList();
-            var allocation = RecheckBudget.Allocate(Math.Max(0, policy.PoolBudgets[pool.Key] - activeSpend), requests, policy.Lifecycle.Targets.RateFloor);
+            var allocation = RecheckBudget.Allocate(Math.Max(0, policy.PoolBudgets[pool.Key] - activeSpend), requests, policy.Lifecycle.Targets.RateFloor,
+                backlogs?.GetValueOrDefault(pool.Key));
             pools[pool.Key] = allocation with { Budget = policy.PoolBudgets[pool.Key], Spent = allocation.Spent + activeSpend };
             var raised = 0.0;
             foreach (var grant in allocation.Grants)
@@ -192,9 +207,9 @@ public static class TrustController
                 Selection = j.Slice.Selection,
                 AbstainQuantile = ConfidenceAbstain.Quantile(j.Slice.Window, j.Slice.AbstainQuantile, j.Slice.Calibrated),
                 AbstainExpectedLossAbove = j.Slice.AbstainExpectedLossAbove,
+                NothingMustBeCaught = j.Targets.NothingMustBeCaught,
             }).ToList(),
-            policy.Issue, sliceKeyVersion) with
-        { NothingMustBeCaught = policy.Lifecycle.Targets.NothingMustBeCaught };
+            policy.Issue, sliceKeyVersion);
 
         var outcomes = judged
             .Select(j => new SliceOutcome(j.Slice.TierId, j.Slice.SliceKey, j.Step, j.Committed, j.Need, grants.GetValueOrDefault((j.Slice.TierId, j.Slice.SliceKey)))
