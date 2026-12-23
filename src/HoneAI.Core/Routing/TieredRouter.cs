@@ -11,8 +11,9 @@ namespace HoneAI.Routing;
 /// only when it has earned that in the input's slice — its <see cref="TrustState"/> in the current
 /// <see cref="PolicySnapshot"/> is <see cref="TrustState.Active"/> or <see cref="TrustState.Stable"/> —
 /// and only with an answer the <see cref="ISettlementPolicy{TValue}"/> lets it settle. Confidence is
-/// not a licence: a judge uses it, if at all, to abstain. A decision that goes up carries no lower
-/// answer; the top tier settles whatever it answers.
+/// not a licence: a judge uses it, if at all, to abstain. Once a tier, whatever its state, has answered a value that
+/// must be caught, only the top settles the decision: a tier between that answers something else is recorded, not believed.
+/// A decision that goes up carries no lower answer; the top tier settles whatever it answers.
 /// </summary>
 /// <remarks>
 /// Every decision a lower tier settles is drawn for a recheck with probability π, deterministically —
@@ -97,6 +98,7 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
         var steps = new List<RoutedStep<TValue>>(_judges.Length);
         var hints = new Dictionary<string, string>(StringComparer.Ordinal);
         RoutedStep<TValue>? candidate = null; // the highest answer held back by an expired policy
+        var mustCatchBelow = false;
 
         for (var i = 0; i < _judges.Length; i++)
         {
@@ -139,6 +141,7 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
                 : null;
             if (held is not null)
             {
+                mustCatchBelow |= _policy.MustCatch(value);
                 steps.Add(new RoutedStep<TValue>(tier, verdict, StepOutcome.Escalated, held, state, passHints));
                 continue;
             }
@@ -147,6 +150,13 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
             {
                 steps.Add(new RoutedStep<TValue>(tier, verdict, StepOutcome.Shadowed,
                     entriesApply || snapshot is null ? "in shadow for this slice" : "snapshot slice-key version differs", state, passHints));
+                continue;
+            }
+
+            if (mustCatchBelow)
+            {
+                // It would have settled this answer over the one that must be caught. The top's answer checks it, as it checks a tier in shadow.
+                steps.Add(new RoutedStep<TValue>(tier, verdict, StepOutcome.Shadowed, "must-catch value from a tier below", state, passHints));
                 continue;
             }
 
@@ -178,7 +188,7 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
             return Settle(decisionId, slice, snapshot, steps, settled, Draw(input, decisionId, slice, snapshot!, entry!, settled, steps, signal), unverified: false);
         }
 
-        if (candidate is not null)
+        if (candidate is not null && !mustCatchBelow)
         {
             // Nothing above could answer. Settle with the held answer, as unverified, still drawn for a recheck.
             var index = steps.IndexOf(candidate);

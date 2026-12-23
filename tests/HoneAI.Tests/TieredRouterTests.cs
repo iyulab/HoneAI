@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using HoneAI;
 using HoneAI.Routing;
+using HoneAI.Trust;
 using Xunit;
 
 namespace HoneAI.Tests;
@@ -108,6 +109,46 @@ public class TieredRouterTests
         Assert.Equal(JudgeKind.Human, p.Kind);
         Assert.Equal(StepOutcome.Escalated, p.Path![0].Outcome);
         Assert.Equal("must-catch value", p.Path[0].Detail);
+    }
+
+    private static PolicySnapshot MiddleIn(TrustState state, DateTimeOffset? hard = null) => Snapshot(TrustState.Active, hard: hard) with
+    {
+        Entries =
+        [
+            new PolicyEntry { TierId = Ml.Id, SliceKey = "s1", State = TrustState.Active },
+            new PolicyEntry { TierId = Teacher.Id, SliceKey = "s1", State = state },
+        ],
+    };
+
+    [Theory]
+    [InlineData(TrustState.Active)]
+    [InlineData(TrustState.Stable)]
+    public async Task AMustCatchValue_IsNotSettledAsSomethingElseByATierBetween(TrustState middle)
+    {
+        var router = Router(MiddleIn(middle), Answers(Ml, "HIGH"), Answers(Teacher, "OK"), Answers(Person, "HIGH"));
+
+        var decision = await router.DecideAsync(new Item("d4b", "s1"));
+
+        Assert.Equal("HIGH", decision.Prediction.Value);
+        var p = decision.Prediction.Provenance;
+        Assert.Equal(JudgeKind.Human, p.Kind);
+        Assert.Equal(new[] { StepOutcome.Escalated, StepOutcome.Shadowed, StepOutcome.Settled }, p.Path!.Select(s => s.Outcome));
+        Assert.Equal("must-catch value from a tier below", p.Path![1].Detail);
+
+        // The tier between caught nothing: it would have settled a miss, and its record says so.
+        Assert.Equal(new[] { Ml.Id }, RecheckRecords.CaughtBy(decision, Policy));
+        var record = Assert.Single(RecheckRecords.FromShadow(decision, Policy));
+        Assert.Equal((Teacher.Id, RecheckOutcome.Disagreed, true, 1.0), (record.TierId, record.Outcome, record.UpperMustCatch, record.Probability));
+    }
+
+    [Theory]
+    [InlineData("OK", "HIGH")]
+    [InlineData("HIGH", "OK")]
+    public async Task UnderAnExpiredPolicy_NoHeldAnswerStandsInForAMustCatchValue(string ml, string teacher)
+    {
+        var router = Router(MiddleIn(TrustState.Active, hard: Now.AddMinutes(-1)), Answers(Ml, ml), Answers(Teacher, teacher), Abstains(Person));
+
+        await Assert.ThrowsAsync<DecisionNotSettledException>(() => router.DecideAsync(new Item("d4c", "s1")));
     }
 
     [Fact]

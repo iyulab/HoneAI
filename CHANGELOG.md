@@ -6,6 +6,15 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **On a ladder of three tiers or more, an answer that must be caught could be settled as something else by a tier between.** When the lowest tier
+  answered a must-catch value and an active or stable tier above it answered a settleable one, that tier settled the decision and the top never saw
+  it. Now only the top settles a decision once any tier, whatever its state, has answered a must-catch value. The tier between is recorded as
+  `Shadowed` with the detail `must-catch value from a tier below`; `RecheckRecords.FromShadow` gives its record against the top's answer, and `CaughtBy` does
+  not count it. Under an expired policy the held answer no longer stands in when a tier answered a must-catch value and nothing above could answer:
+  the decision is not settled (`DecisionNotSettledException`), as with two tiers. More decisions reach the top where a lower tier raises false alarms.
+
 ### Changed
 
 - `HoneAI.Agents` depends on `IronHive.Agent` 0.100.0 (was 0.94.0). No API of this package changed.
@@ -17,6 +26,7 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Documentation
 
+- The advice to turn off the audit of transitive packages for `HoneAI.Agents` is gone: `SQLitePCLRaw.lib.e_sqlite3` is no longer among its dependencies.
 - A window held back for having no must-catch decision to bound the miss rate against now names `TrustTargets.HiddenMustCatchLimit` in its reason,
   and the README and the property say when to set it and how large it has to be (about 3 divided by the recheck rate).
 - `RecheckRecord.BundleKey` says that naming bundles slows a tier's way back as well as its way up, and what to do when a consumer starts

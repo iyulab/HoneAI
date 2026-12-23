@@ -90,7 +90,7 @@ public enum StepOutcome
     /// <summary>The tier answered, but may not settle that answer (not settleable, or one that must be caught).</summary>
     Escalated = 1,
 
-    /// <summary>The tier answered in shadow: recorded, not settled.</summary>
+    /// <summary>The tier answered in shadow, or above a tier whose answer must be caught: recorded, not settled.</summary>
     Shadowed = 2,
 
     /// <summary>The tier settled the decision.</summary>

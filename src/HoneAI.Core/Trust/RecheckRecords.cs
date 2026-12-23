@@ -72,7 +72,8 @@ public static class RecheckRecords
     /// settlement policy's, counted as a live recheck counts them (the shadow tier's answer is what is checked; the
     /// settling tier's is the check), so a shadow window fills the same ledger cell a stable tier's rechecks do and the
     /// shadow → active release can be judged on it. A decision settled while a policy snapshot was expired is not a
-    /// check — nothing vouched for the settling answer — and gives none.
+    /// check — nothing vouched for the settling answer — and gives none. A trusted tier that answered something else than a tier
+    /// below it, whose value must be caught, is recorded the same way: it did not settle, and the top's answer checks it.
     /// </summary>
     public static IReadOnlyList<RecheckRecord> FromShadow<TValue>(
         RoutedDecision<TValue> decision, ISettlementPolicy<TValue> policy, string? bundleKey = null)

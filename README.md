@@ -19,7 +19,8 @@ It is built on four ideas:
 1. **Tiers, cheapest first, trusted per slice** — a decision climbs a ladder of
    tiers. A lower tier settles only where it has earned that in the input's slice
    (shadow → active → stable, carried in a policy snapshot), and only with an
-   answer it may settle; answers that must never be missed always go to the top.
+   answer it may settle; answers that must never be missed always go to the top,
+   whatever a tier between makes of them.
    Confidence is not a licence to settle.
 2. **Blind rechecks with recorded odds** — a share of the decisions a lower tier
    settles is drawn, deterministically and with its probability π recorded
@@ -51,14 +52,6 @@ dotnet add package HoneAI.Abstractions
 dotnet add package HoneAI.Core
 dotnet add package HoneAI.Agents
 ```
-
-> **Security note for `HoneAI.Agents` consumers**: the `IronHive.Agent` dependency
-> transitively pulls `SQLitePCLRaw.lib.e_sqlite3` ≤ 2.1.11, which carries
-> [CVE-2025-6965](https://github.com/advisories/GHSA-2m69-gcr7-jv3q) (High, NU1903)
-> with **no patched version available upstream**. Projects that audit transitive
-> packages (`NuGetAuditMode=all`, the default) with warnings-as-errors will fail to
-> build; mitigate with `<NuGetAuditMode>direct</NuGetAuditMode>` or a targeted
-> `<NoWarn>NU1903</NoWarn>` until upstream ships a patch.
 
 ## Quick start
 
