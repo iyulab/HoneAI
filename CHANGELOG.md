@@ -23,7 +23,20 @@ All notable changes to HoneAI are documented here. The format follows
   `NothingMustBeCaught` are refused. `BudgetRequest.RateFloor`
   carries a slice's own floor.
 - **A close reports the slices whose rechecks were judged by a tier other than the declared teacher** (`WindowCloseResult.CheckedByOthers`): how many,
-  by whom, and how many name nobody. No judgement changes.
+  by whom, and how many name nobody.
+- **A blind recheck also checks the tiers in shadow** (`RecheckRecords.FromShadow(decision, recheck, policy)`): on a ladder of three tiers, the
+  teacher's answer about a decision the middle tier settled gives the shadow tier below a record too, at the probability the decision was drawn with
+  and at no more cost.
+
+### Changed
+
+- **A slice that declares its teacher is released only on the rechecks that teacher judged** (`WindowSlice.TeacherTierId`). While a middle tier settled, the
+  tier in shadow below it was released on agreement with the middle tier: when the middle repeats its mistakes, a tier at 86 % agreement with the
+  teacher was released against a target of 90 % in 62–99 % of simulated windows, and in none once only the teacher's count. Rechecks by another tier
+  still tighten, and those that name nobody count as before. Ladders of two tiers are unaffected. **With three or more**, record the new `FromShadow` as
+  well, or the tier in shadow waits.
+- The reason a slice is held for want of a must-catch decision names a longer window first, and says what `HiddenMustCatchLimit` accepts: it was shown to
+  work that does have a must-catch value too, where following it allows real misses.
 
 ## [0.26.1] - 2026-12-23
 

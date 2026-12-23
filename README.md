@@ -254,14 +254,32 @@ store to the closer. The slice is then computed from the sample, an empty one in
 **A ladder of three tiers or more.** Two things a close does not do for you:
 
 - *Who judged the rechecks.* The lowest tier's shadow answers are compared with whatever tier settled the decision. While a middle tier settles,
-  that is the middle tier and not the `TeacherTierId` you declared, and two tiers that learned from the same data can agree on the same mistakes. The
-  close counts such rechecks like any other and reports them in `WindowCloseResult.CheckedByOthers`: read it before you approve a release.
+  that is the middle tier and not the `TeacherTierId` you declared, and two tiers that learned from the same data can agree on the same mistakes. A
+  slice that declares its teacher is therefore released only on what that teacher judged; checks by another tier still tighten it, and
+  `WindowCloseResult.CheckedByOthers` counts them. So that the shadow tier does not starve, give it the teacher's answers you already pay for —
+  the blind rechecks of what the middle tier settled:
+
+  ```csharp
+  foreach (var record in RecheckRecords.FromShadow(decision, settlement))            // the teacher settled it: probability 1
+      await rechecks.AppendAsync(record);
+  if (decision.Prediction.Provenance.Sample is { Drawn: true })                      // a middle tier settled it and it was drawn
+  {
+      var recheck = await router.RecheckAsync(item, decision.DecisionId, "teacher");
+      await rechecks.AppendAsync(RecheckRecords.From(decision, recheck, settlement));        // the middle tier's record
+      foreach (var record in RecheckRecords.FromShadow(decision, recheck, settlement))       // the shadow tier's, from the same answer
+          await rechecks.AppendAsync(record);
+  }
+  ```
+
+  The decisions the teacher settles itself are the hard ones, so without the rechecks a shadow tier is judged on too few and too hard. A middle
+  tier that is stable is rechecked rarely, and the shadow tier below it then waits longer.
 - *What reaches a middle tier changes when the tier below does.* Once the lower tier settles, the one above sees only what was let through: fewer
   decisions, and harder ones. Its standing was earned on the old mix. At the close after a lower tier's state changed, pass `WindowSlice.Drifted = true` for
   the tier above it: a stable one goes back to active and is rechecked at the active rate, an active one stays. If you list that tier in
   `Learners`, the same flag also counts toward retraining it. Where the middle tier's windows are too thin for
-  the close's `MinimumEffectiveSample`, give it its own rules in `WindowSlice.Lifecycle`: a smaller sample shows less, so lower it only as far as the
-  interval still says what you need.
+  the close's `MinimumEffectiveSample`, close less often and look between the closes (`WindowCloser.TightenAsync`) rather than lower the sample: at
+  80 rechecks a week, a floor of 30 let a tier exactly at its target through in 24 % of simulated half-years, a four-week window in 2 %, and
+  at 30 a week no floor released anything from one-week windows. `WindowSlice.Lifecycle` gives the tier its own floor when you still need one.
 
 A person can hold a slice: pass `SliceWindow.Freeze` (`SliceFreeze` — who, when, why, and the lowest rate a stable
 slice may be rechecked at) and the controller stops releasing it — no step toward active or stable, no window counted
@@ -318,7 +336,7 @@ Three different names stand for "who", and only some are keys the ledger keeps:
 
 - `TierId` — on the item, the hold and the response — is the tier that **settled** the decision: the one being measured,
   and the key trust is kept under with the slice. It must be the id the router gave that decision.
-- `CheckedBy` is the tier that **judged** (a rung of people, say). It is copied onto the recheck record; nothing reads it as a key, and a close reports the ones that are not the declared teacher (`CheckedByOthers`).
+- `CheckedBy` is the tier that **judged** (a rung of people, say). It is copied onto the recheck record; a slice that declares its teacher is released only on that teacher's (`CheckedByOthers` reports the rest).
 - A person is `ReviewerKey` in the pool (the hold and the response are keyed on it) and `JudgeVerdict.JudgedBy` in the
   ledger: a `JudgeIdentity` is the tier id plus that, and trust is measured per identity. The planted, repeated and
   second-opinion answers reach the ledger through `PoolAnswers.Result(shown, checker, verdict, at)`, where `checker` is

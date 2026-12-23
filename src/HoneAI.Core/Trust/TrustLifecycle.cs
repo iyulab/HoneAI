@@ -226,7 +226,10 @@ public static class TrustLifecycle
     }
 
     /// <summary>What to do about a slice held on the miss rate because it has no must-catch decision to take a rate of.</summary>
-    private const string NoneToCatch = $"; where a slice rarely has one, set {nameof(TrustTargets)}.{nameof(TrustTargets.HiddenMustCatchLimit)}, and where the work has none by definition, {nameof(TrustTargets.NothingMustBeCaught)}";
+    /// <remarks>The lifecycle does not know whether the policy has a must-catch value, so the first remedy named is the one that accepts no miss.</remarks>
+    private const string NoneToCatch =
+        $"; no must-catch decision was caught in the window: a longer window gathers some, {nameof(TrustTargets)}.{nameof(TrustTargets.HiddenMustCatchLimit)} " +
+        $"releases without one by accepting that many unseen misses, and only work that has no such value by definition sets {nameof(TrustTargets.NothingMustBeCaught)}";
 
     /// <summary>A must-catch decision in the window of work declared to have none.</summary>
     private static bool ContradictsDeclaration(LedgerCell cell, TrustTargets targets)

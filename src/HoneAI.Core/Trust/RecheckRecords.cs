@@ -74,6 +74,11 @@ public static class RecheckRecords
     /// shadow → active release can be judged on it. A decision settled while a policy snapshot was expired is not a
     /// check — nothing vouched for the settling answer — and gives none. A trusted tier that answered something else than a tier
     /// below it, whose value must be caught, is recorded the same way: it did not settle, and the top's answer checks it.
+    /// <para>
+    /// On a ladder of three tiers or more the settling tier may be a middle one, and then it — not the teacher — is what the shadow
+    /// tier was checked by (<see cref="RecheckRecord.CheckedBy"/>). A slice that declares its teacher is not released on such records
+    /// (<see cref="WindowSlice.TeacherTierId"/>); the other overload gives the teacher's, from the recheck the middle tier's answer gets anyway.
+    /// </para>
     /// </summary>
     public static IReadOnlyList<RecheckRecord> FromShadow<TValue>(
         RoutedDecision<TValue> decision, ISettlementPolicy<TValue> policy, string? bundleKey = null)
@@ -110,6 +115,35 @@ public static class RecheckRecords
             });
         }
         return records;
+    }
+
+    /// <summary>
+    /// The records a blind recheck of a settled decision gives the tiers that were in shadow for its slice: the tier above judged the
+    /// input alone, so its answer checks theirs as well as the settling tier's, at no more cost. Each carries the probability the decision was
+    /// drawn with. Together with <see cref="FromShadow{TValue}(RoutedDecision{TValue}, ISettlementPolicy{TValue}, string?)"/> of the decisions the
+    /// teacher settled itself (probability 1), they cover everything the shadow tier answered and judge it by the teacher alone, where the middle
+    /// tier's own answers would pass on the mistakes the two tiers share.
+    /// </summary>
+    /// <exception cref="ArgumentException">The decision was not drawn for recheck, the recheck is of another decision, or it was shown the lower answer.</exception>
+    public static IReadOnlyList<RecheckRecord> FromShadow<TValue>(
+        RoutedDecision<TValue> decision, RecheckResult<TValue> recheck, ISettlementPolicy<TValue> policy, string? bundleKey = null)
+    {
+        // The settling tier's own record: the checks of what may be counted are its, and so are the draw and who judged.
+        var settled = From(decision, recheck, policy, bundleKey);
+        var verdict = recheck.Verdict;
+        return decision.Steps
+            .Where(s => s.Outcome == StepOutcome.Shadowed && s.Verdict.Answered)
+            .Select(s => settled with
+            {
+                TierId = s.Tier.Id,
+                Outcome = !verdict.Answered
+                    ? RecheckOutcome.UpperFailed
+                    : policy.Agrees(s.Verdict.Value!, verdict.Value!) ? RecheckOutcome.Agreed : RecheckOutcome.Disagreed,
+                Confidence = s.Verdict.Confidence,
+                Risk = null,
+                Weight = null,
+            })
+            .ToList();
     }
 
     /// <summary>

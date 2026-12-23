@@ -35,6 +35,8 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// <summary>
     /// The tier above that teaches this one (its rechecks and plants are read by this id). Null when nothing teaches it — the
     /// tier is then judged as taught by a qualified teacher, which is the caller's statement that no teacher needs measuring.
+    /// A slice that declares one is released on the rechecks that teacher judged: those that name another tier
+    /// (<see cref="RecheckRecord.CheckedBy"/>) are left out of the release and still tighten.
     /// </summary>
     public string? TeacherTierId { get; init; }
 
@@ -260,9 +262,11 @@ public sealed record TeacherOutcome(string TierId, bool Qualified, bool WasQuali
 
 /// <summary>
 /// A slice's window in which rechecks were judged by a tier that is not the teacher the slice declares, or by one the record does not name.
-/// They count toward the slice's agreement and miss rate like any other; what stands behind the declared teacher (its plants, its
-/// qualification) does not stand behind them. On a ladder of three tiers this is what happens while a middle tier settles: the lowest tier's shadow
-/// answers are then compared with the middle tier's, and two tiers that learned from the same data can agree on the same mistakes.
+/// Those of another tier are left out of the release and counted in the tightening; those that name nobody are counted in both. What stands behind the
+/// declared teacher (its plants, its qualification) does not stand behind either. On a ladder of three tiers this is what happens while a middle
+/// tier settles: the lowest tier's shadow answers are then compared with the middle tier's, and two tiers that learned from the same data can agree
+/// on the same mistakes. Many of them mean the shadow tier's records should come from the middle tier's rechecks
+/// (<see cref="RecheckRecords.FromShadow{TValue}(HoneAI.Routing.RoutedDecision{TValue}, HoneAI.Routing.RecheckResult{TValue}, ISettlementPolicy{TValue}, string?)"/>).
 /// </summary>
 /// <param name="TierId">The tier rechecked.</param>
 /// <param name="SliceKey">The slice.</param>
@@ -291,8 +295,8 @@ public sealed record WindowCloseResult(
     public IReadOnlyList<SliceOutcome> ToAsk { get; init; } = [];
 
     /// <summary>
-    /// The slices whose rechecks were not all judged by the teacher they declare. It changes no judgement of this close; read it before a
-    /// release of such a slice is approved.
+    /// The slices whose rechecks were not all judged by the teacher they declare — why such a slice has fewer rechecks behind its release than were
+    /// recorded, or, for those that name nobody, what to read before a release is approved.
     /// </summary>
     public IReadOnlyList<OtherCheckers> CheckedByOthers { get; init; } = [];
 }
@@ -373,15 +377,16 @@ public static partial class WindowClose
                     $"declare {nameof(WindowSlice.SentUpSampled)}; they would be left out of its miss rate.", nameof(records));
 
             var standing = state.Standings.GetValueOrDefault(WindowCloseState.Key(slice.TierId, slice.SliceKey)) ?? SliceStanding.New(slice.TierVersion, input.Now);
-            var cell = TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, input.Confidence,
-                sentUp: slice.SentUpSampled ? records.SentUp : null);
-            var tightenCell = tightenConfidence is { } looked
-                ? TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, looked,
-                    sentUp: slice.SentUpSampled ? records.SentUp : null)
-                : null;
             var teacher = slice.TeacherTierId is { } id ? teachers[id] : null;
-            if (CheckedByOthersThan(slice, records.Rechecks, from, input.Now) is { } mixed)
+            var mixed = CheckedByOthersThan(slice, records.Rechecks, from, input.Now);
+            if (mixed is not null)
                 others.Add(mixed);
+            LedgerCell Cell(IEnumerable<RecheckRecord> rechecks, double confidence) => TrustLedger.Compute(
+                rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, confidence, sentUp: slice.SentUpSampled ? records.SentUp : null);
+            // Released on what the declared teacher judged; tightened on everything, as disagreement with any tier above is a warning.
+            var othersNamed = mixed is { ByTier.Count: > 0 };
+            var cell = Cell(othersNamed ? records.Rechecks.Where(r => r.CheckedBy is null || r.CheckedBy == slice.TeacherTierId) : records.Rechecks, input.Confidence);
+            var tightenCell = othersNamed || tightenConfidence is not null ? Cell(records.Rechecks, tightenConfidence ?? input.Confidence) : null;
             var versionChanged = TeacherVersions.AnyNewVersion(
                 records.PreviousRechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))
                     .Concat(records.PreviousSentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))),

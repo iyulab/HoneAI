@@ -122,4 +122,67 @@ public class ShadowRecordsTests
         Assert.Equal(Ml.Id, decision.Prediction.Provenance.TierId);
         Assert.Empty(RecheckRecords.FromShadow(decision, Policy));
     }
+
+    /// <summary>A middle tier that repeats the lowest tier's mistakes agrees with all of them; the teacher's rechecks of the middle tier show them.</summary>
+    [Fact]
+    public async Task OnThreeTiers_TheMiddleTiersRechecks_CheckTheShadowTierByTheTeacher()
+    {
+        var middle = new Tier { Id = "middle", Kind = JudgeKind.Ml, Version = "m2", CostRank = 2 };
+        var record = new Tier { Id = "record", Kind = JudgeKind.Human, Version = "r1", CostRank = 3 };
+        var snapshot = Snapshot(TrustState.Shadow, TimeSpan.FromHours(2)) with
+        {
+            Entries =
+            [
+                new PolicyEntry { TierId = Ml.Id, SliceKey = "all", State = TrustState.Shadow },
+                new PolicyEntry { TierId = middle.Id, SliceKey = "all", State = TrustState.Active, SampleRates = new Dictionary<string, double> { ["promise"] = 0.3 } },
+            ],
+        };
+        var router = new TieredRouter<Item, string>(
+            [
+                Judge.From<Item, string>(Ml, (i, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Answer(i.MlSays, 0.9))),
+                Judge.From<Item, string>(middle, (i, _, _) => ValueTask.FromResult(
+                    i.N % 7 == 0 ? JudgeVerdict<string>.Abstain("unsure") : JudgeVerdict<string>.Answer(i.MlSays, 0.8))),
+                Judge.From<Item, string>(record, (i, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Answer(i.Truth))),
+            ],
+            Policy, SliceKey.From<Item>("k1", _ => "all"), i => i.Id, () => snapshot, new TieredRouterOptions { Clock = () => Now });
+
+        var bySettling = new List<RecheckRecord>();
+        var byTeacher = new List<RecheckRecord>();
+        int answered = 0, right = 0, drawn = 0;
+        for (var n = 0; n < 20_000; n++)
+        {
+            var item = new Item(n);
+            var decision = await router.DecideAsync(item);
+            var records = RecheckRecords.FromShadow(decision, Policy).Where(r => r.TierId == Ml.Id).ToList();
+            bySettling.AddRange(records);
+            byTeacher.AddRange(records.Where(r => r.CheckedBy == record.Id));
+            if (item.MlSays == "HIGH") continue;
+            answered++;
+            if (item.MlSays == item.Truth) right++;
+            if (decision.Prediction.Provenance.Sample is not { Drawn: true } sample) continue;
+            drawn++;
+            var shadow = Assert.Single(RecheckRecords.FromShadow(decision, await router.RecheckAsync(item, decision.DecisionId, record.Id), Policy));
+            Assert.Equal((Ml.Id, record.Id, sample.Probability, 0.9), (shadow.TierId, shadow.CheckedBy, shadow.Probability, shadow.Confidence));
+            Assert.Equal(item.MlSays == item.Truth ? RecheckOutcome.Agreed : RecheckOutcome.Disagreed, shadow.Outcome);
+            Assert.Equal(item.Truth == "HIGH", shadow.UpperMustCatch);
+            byTeacher.Add(shadow);
+        }
+
+        LedgerCell Cell(List<RecheckRecord> records) => TrustLedger.Compute(records, Ml.Id, "all", Now.AddDays(-1), Now.AddDays(1), caught: 400);
+        var truth = right / (double)answered;
+        Assert.True(drawn > 1000);
+        Assert.True(Cell(bySettling).AgreementLower > truth, "agreement with the middle tier hides the shared mistakes");
+        Assert.InRange(truth, Cell(byTeacher).AgreementLower!.Value, Cell(byTeacher).AgreementUpper!.Value);
+        Assert.True(Cell(byTeacher).MissesEstimated > 2 * Cell(bySettling).MissesEstimated, "and the misses among them");
+    }
+
+    [Fact]
+    public async Task ARecheckOfADecisionThatWasNotDrawn_GivesTheShadowTierNoRecord()
+    {
+        var router = Router(TrustState.Shadow, TimeSpan.FromHours(2));
+        var decision = await router.DecideAsync(new Item(3));
+
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+            RecheckRecords.FromShadow(decision, await router.RecheckAsync(new Item(3), decision.DecisionId, Teacher.Id), Policy));
+    }
 }

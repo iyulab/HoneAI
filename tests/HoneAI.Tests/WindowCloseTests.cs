@@ -375,12 +375,12 @@ public class WindowCloseTests
     }
 
     [Fact]
-    public void RechecksJudgedByATierThatIsNotTheDeclaredTeacher_AreReported_AndChangeNoJudgement()
+    public void RechecksJudgedByATierThatIsNotTheDeclaredTeacher_AreReported_AndDoNotRelease()
     {
         var slice = Slice(teacher: "record");
         var plants = Plants("record", caught: 100, missed: 0);
         List<RecheckRecord> byTeacher = Agreeing(checkedBy: "record");
-        List<RecheckRecord> mixed = [.. byTeacher.Select((r, i) => i < 150 ? r with { CheckedBy = "middle" } : i < 160 ? r with { CheckedBy = null } : r)];
+        List<RecheckRecord> mixed = [.. byTeacher.Select((r, i) => i < 50 ? r with { CheckedBy = "middle" } : i < 60 ? r with { CheckedBy = null } : r)];
         // Outside the window, unanswered or not blind: none of them is a judgement the ledger counts.
         mixed.AddRange(Agreeing(checkedBy: "middle", at: Start, count: 5));
         mixed.Add(byTeacher[0] with { DecisionId = "failed", CheckedBy = "middle", Outcome = RecheckOutcome.UpperFailed });
@@ -393,8 +393,17 @@ public class WindowCloseTests
         var closed = WindowClose.Run(Input([slice]), Records(mixed, plants: plants), state);
         var others = Assert.Single(closed.CheckedByOthers);
         Assert.Equal(("ml", "s", "record", 400, 10), (others.TierId, others.SliceKey, others.TeacherTierId, others.Judged, others.Unnamed));
-        Assert.Equal(new KeyValuePair<string, int>("middle", 150), Assert.Single(others.ByTier));
+        Assert.Equal(new KeyValuePair<string, int>("middle", 50), Assert.Single(others.ByTier));
+        // The teacher's own (and the unnamed) are enough here; the same window without them releases nothing, however many agree.
         Assert.Equal(clean.ToAsk.Select(o => o.Step.To), closed.ToAsk.Select(o => o.Step.To));
+        var onlyOthers = WindowClose.Run(Input([slice]), Records(Agreeing(checkedBy: "middle"), plants: plants), state);
+        Assert.Empty(onlyOthers.ToAsk);
+        Assert.Contains("effective sample 0", Assert.Single(onlyOthers.Step.Slices).Step.Reason);
+
+        // Disagreement with any tier above still tightens a tier that settles.
+        var disagreeing = Agreeing(checkedBy: "middle").Select(r => r with { Outcome = RecheckOutcome.Disagreed }).ToList();
+        var down = WindowClose.Run(Input([slice]), Records(disagreeing, plants: plants), At(TrustState.Active, teacherQualified: true, teacher: "record"));
+        Assert.Equal(TrustState.Shadow, Assert.Single(down.Step.Slices).Committed.State);
 
         // A slice that declares no teacher has nobody to be other than.
         Assert.Empty(WindowClose.Run(Input([Slice()]), Records(mixed), At(TrustState.Shadow)).CheckedByOthers);
