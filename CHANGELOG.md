@@ -6,6 +6,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-23
+
 ### Fixed
 
 - **On a ladder of three tiers or more, an answer that must be caught could be settled as something else by a tier between.** When the lowest tier
