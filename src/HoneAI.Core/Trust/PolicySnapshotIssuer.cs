@@ -41,9 +41,6 @@ public sealed record SliceIssue(string TierId, string SliceKey, SliceStanding St
 
     /// <summary>The expected loss at or above which the tier hands a decision up (<see cref="Routing.ExpectedLoss.Line"/>); null leaves it off.</summary>
     public double? AbstainExpectedLossAbove { get; init; }
-
-    /// <summary>The standing was judged with no miss condition (<see cref="TrustTargets.NothingMustBeCaught"/>).</summary>
-    public bool NothingMustBeCaught { get; init; }
 }
 
 /// <summary>
@@ -117,7 +114,6 @@ public static class PolicySnapshotIssuer
             AbstainQuantile = slice.Standing.State == TrustState.Shadow ? null : slice.AbstainQuantile,
             AbstainExpectedLossAbove = slice.Standing.State == TrustState.Shadow ? null : slice.AbstainExpectedLossAbove,
             RateSetBy = setBy,
-            NothingMustBeCaught = slice.NothingMustBeCaught,
         };
     }
 }

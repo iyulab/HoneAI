@@ -49,6 +49,12 @@ public sealed record PolicySnapshot
     /// <summary>Whether <paramref name="now"/> is at or past <see cref="HardExpiresAt"/>.</summary>
     public bool IsHardExpired(DateTimeOffset now) => now >= HardExpiresAt;
 
+    /// <summary>
+    /// The work was declared to have no answer that must be caught (<c>TrustTargets.NothingMustBeCaught</c>), so no standing in this snapshot
+    /// met a miss condition.
+    /// </summary>
+    public bool NothingMustBeCaught { get; init; }
+
     /// <summary>Version of the slice-key definition the entries were computed under.</summary>
     public string? SliceKeyVersion { get; init; }
 
@@ -94,10 +100,4 @@ public sealed record PolicyEntry
 
     /// <summary>Which term set the recheck probability, for the audit (a deadline, a budget, a floor).</summary>
     public string? RateSetBy { get; init; }
-
-    /// <summary>
-    /// The work was declared to have no answer that must be caught (<c>TrustTargets.NothingMustBeCaught</c>), so the standing here met no
-    /// miss condition.
-    /// </summary>
-    public bool NothingMustBeCaught { get; init; }
 }

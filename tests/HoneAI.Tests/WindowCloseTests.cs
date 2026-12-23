@@ -321,11 +321,11 @@ public class WindowCloseTests
 
         var silent = WindowClose.Run(input, records, At(TrustState.Shadow));
         Assert.Empty(silent.ToAsk);
-        Assert.False(Assert.Single(silent.Step.Snapshot.Entries).NothingMustBeCaught);
+        Assert.False(silent.Step.Snapshot.NothingMustBeCaught);
 
         var closed = WindowClose.Run(declared, records, At(TrustState.Shadow));
         Assert.Equal(TrustState.Active, Assert.Single(closed.ToAsk).Step.To);
-        Assert.True(Assert.Single(closed.Step.Snapshot.Entries).NothingMustBeCaught);
+        Assert.True(closed.Step.Snapshot.NothingMustBeCaught);
     }
 
     [Fact]
@@ -335,13 +335,12 @@ public class WindowCloseTests
         var fewer = Policy.Lifecycle with
         {
             MinimumEffectiveSample = 50,
-            Targets = Policy.Lifecycle.Targets with { Agreement = 0.9, NothingMustBeCaught = true },
+            Targets = Policy.Lifecycle.Targets with { Agreement = 0.9 },
         };
-        var none = new SliceTraffic(10_000, 0);
         var slices = new[]
         {
-            Slice("low") with { Caught = 0, Traffic = none },
-            Slice("middle") with { Caught = 0, Traffic = none, Lifecycle = fewer },
+            Slice("low"),
+            Slice("middle") with { Lifecycle = fewer },
         };
         var state = At(TrustState.Shadow, tier: "low") with
         {
@@ -355,9 +354,24 @@ public class WindowCloseTests
         var closed = WindowClose.Run(Input(slices), Records([.. Agreeing("low", count: 100), .. Agreeing("middle", count: 100)]), state);
 
         Assert.Equal(["middle"], closed.ToAsk.Select(o => o.TierId));
-        var entries = closed.Step.Snapshot.Entries.ToDictionary(e => e.TierId);
-        Assert.True(entries["middle"].NothingMustBeCaught);
-        Assert.False(entries["low"].NothingMustBeCaught);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASlicesOwnRules_CannotSayTheWorkHasNothingToCatch_NorThatItHas(bool own)
+    {
+        LifecyclePolicy Saying(bool nothing) => Policy.Lifecycle with { Targets = Policy.Lifecycle.Targets with { NothingMustBeCaught = nothing } };
+        var slice = Slice() with { Lifecycle = Saying(own) };
+        var policy = Policy with { Lifecycle = Saying(!own) };
+
+        Assert.Throws<ArgumentException>(() => WindowClose.Run(Input([slice]) with { Policy = policy }, Records(Agreeing()), At(TrustState.Shadow)));
+
+        var state = At(TrustState.Active) with { ClosedAt = Now };
+        var inForce = WindowClose.Run(Input([Slice()]), Records([]), At(TrustState.Active)).Step.Snapshot;
+        Assert.Throws<ArgumentException>(() => WindowClose.Tighten(
+            new WindowTightenInput { Version = "s-2", Now = Now.AddDays(1), Looks = 1, Slices = [slice], Policy = policy, Teacher = Floor },
+            Records([]), state, inForce));
     }
 
     [Fact]

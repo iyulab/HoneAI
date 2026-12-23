@@ -68,7 +68,8 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// <summary>
     /// The rules this tier moves by in this slice, where they are not the close's (<see cref="ControllerPolicy.Lifecycle"/>); null follows
     /// the close's. On a ladder the middle tiers see what the ones below let through — fewer decisions, and harder ones — so the sample a window
-    /// must reach, or the promise itself, may need to be another there. The window's length and its confidence stay the close's.
+    /// must reach, or the promise itself, may need to be another there. The window's length and its confidence stay
+    /// the close's, and so does whether the work has a must-catch value (<see cref="TrustTargets.NothingMustBeCaught"/>).
     /// </summary>
     public LifecyclePolicy? Lifecycle { get; init; }
 

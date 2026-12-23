@@ -169,7 +169,7 @@ public static partial class WindowClose
                 sentUp: slice.SentUpSampled ? records.SentUp : null);
             var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: slice.TeacherTierId is { } teacher && disqualified.Contains(teacher));
-            var step = TrustLifecycle.Tighten(before, running, signals, slice.Lifecycle ?? input.Policy.Lifecycle, input.Now);
+            var step = TrustLifecycle.Tighten(before, running, signals, TrustController.LifecycleOf(slice.TierId, slice.SliceKey, slice.Lifecycle, input.Policy), input.Now);
 
             var rollback = false;
             if (step.Standing != before)
@@ -205,7 +205,6 @@ public static partial class WindowClose
                     Selection = old.Selection,
                     AbstainQuantile = old.AbstainQuantile,
                     AbstainExpectedLossAbove = old.AbstainExpectedLossAbove,
-                    NothingMustBeCaught = old.NothingMustBeCaught,
                 }, issue);
             }
             snapshot = inForce with

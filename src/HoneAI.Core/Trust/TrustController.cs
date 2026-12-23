@@ -161,7 +161,7 @@ public static class TrustController
         var judged = slices.Select(s =>
         {
             s.Freeze?.Validate();
-            var lifecycle = s.Lifecycle ?? policy.Lifecycle;
+            var lifecycle = LifecycleOf(s.TierId, s.SliceKey, s.Lifecycle, policy);
             var step = TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, lifecycle, now, s.TightenWindow);
             var held = s.Freeze is not null && Loosens(s.Standing, step.Standing);
             if (held)
@@ -207,9 +207,9 @@ public static class TrustController
                 Selection = j.Slice.Selection,
                 AbstainQuantile = ConfidenceAbstain.Quantile(j.Slice.Window, j.Slice.AbstainQuantile, j.Slice.Calibrated),
                 AbstainExpectedLossAbove = j.Slice.AbstainExpectedLossAbove,
-                NothingMustBeCaught = j.Targets.NothingMustBeCaught,
             }).ToList(),
-            policy.Issue, sliceKeyVersion);
+            policy.Issue, sliceKeyVersion) with
+        { NothingMustBeCaught = policy.Lifecycle.Targets.NothingMustBeCaught };
 
         var outcomes = judged
             .Select(j => new SliceOutcome(j.Slice.TierId, j.Slice.SliceKey, j.Step, j.Committed, j.Need, grants.GetValueOrDefault((j.Slice.TierId, j.Slice.SliceKey)))
@@ -220,6 +220,19 @@ public static class TrustController
             .ToList();
         return new ControllerStep(snapshot, outcomes, pools);
     }
+
+    /// <summary>
+    /// The rules a slice moves by: its own, or the close's. Whether the work has a must-catch value is a statement about the work, so a
+    /// slice's own rules may not say otherwise than the close's — that would lift the miss condition where a must-catch value exists.
+    /// </summary>
+    internal static LifecyclePolicy LifecycleOf(string tierId, string sliceKey, LifecyclePolicy? own, ControllerPolicy policy)
+        => own is not null && own.Targets.NothingMustBeCaught != policy.Lifecycle.Targets.NothingMustBeCaught
+            ? throw new ArgumentException(
+                $"Tier '{tierId}' in slice '{sliceKey}' has rules of its own that set {nameof(TrustTargets.NothingMustBeCaught)} to " +
+                $"{own.Targets.NothingMustBeCaught}, and the close's say {policy.Lifecycle.Targets.NothingMustBeCaught}; it is stated for the whole " +
+                $"work, never for a slice. For a slice that rarely sees a must-catch decision, set {nameof(TrustTargets.HiddenMustCatchLimit)}.",
+                nameof(own))
+            : own ?? policy.Lifecycle;
 
     private static string Key(SliceWindow s) => s.TierId + "\u001f" + s.SliceKey;
 

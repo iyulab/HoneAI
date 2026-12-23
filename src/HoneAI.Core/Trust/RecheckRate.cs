@@ -58,8 +58,8 @@ public sealed record TrustTargets
     /// the teacher's qualification, the tier above answering and the rechecks themselves stay.
     /// <para>
     /// Never inferred: an empty list of must-catch values may be one nobody filled in, and a window with none caught may have hidden some.
-    /// It covers every slice closed under these targets; to state it for one slice, give that slice its own policy
-    /// (<see cref="WindowSlice.Lifecycle"/>). For work that has must-catch values and a slice that rarely sees one, set
+    /// It covers every slice closed under these targets and cannot be stated for one of them: a slice's own policy
+    /// (<see cref="WindowSlice.Lifecycle"/>) that differs from the close's on this is refused. For work that has must-catch values and a slice that rarely sees one, set
     /// <see cref="HiddenMustCatchLimit"/> instead; the two together are refused.
     /// </para>
     /// <para>

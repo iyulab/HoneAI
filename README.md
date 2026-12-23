@@ -120,7 +120,7 @@ These settings matter on the first day:
   all that bound still shrinks only with the must-catch items a window holds: in the reference run, some 80 a week bound it at
   2.4 % — over a 2 % limit, so the run declares 5 %. Set the limit against your traffic, or the window length.
 - **Work with nothing that must be caught.** Picking one of hundreds of codes may have no must-catch value at all. Say so with
-  `TrustTargets.NothingMustBeCaught`: the release then asks for no miss rate, and the slice's snapshot entry and the reason of a release record that it did
+  `TrustTargets.NothingMustBeCaught`: the release then asks for no miss rate, and the snapshot and the reason of a release record that it did
   not. It is never inferred from an empty list, and it ends when a must-catch decision turns up: the tier goes back to shadow. A
   teacher qualifies by its recall of must-catch plants, which such work has none of, so name no `TeacherTierId`.
 - **A slice that rarely sees one.** There is no miss rate to bound where none was caught, and nothing is released until
