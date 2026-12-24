@@ -83,7 +83,7 @@ public sealed class JsonlWindowCloseState : IWindowCloseState
 
 /// <summary>
 /// Closes a window against the stores: reads the recheck records (and the sampled judgments of sent-up decisions, when given a
-/// store of them) of the closed window and of the stretch before it, and the plant records of the closed window, loads
+/// store of them) of the closed window — further back for a slice whose window spans several closes — and of the stretch before it, and the plant records of the closed window, loads
 /// the state, runs <see cref="WindowClose.Run"/> and keeps the state it returns. When to call it, and what to do with the snapshot, the
 /// awaiting releases and the retrain decisions, is the consumer's — a schedule, an HTTP host, a person at a prompt.
 /// </summary>
@@ -157,13 +157,13 @@ public sealed class WindowCloser
 
         var rechecks = new List<RecheckRecord>();
         var sentUp = new List<SentUpRecheck>();
-        foreach (var cell in input.Slices.Select(s => (s.TierId, s.SliceKey)).Distinct())
+        foreach (var cell in input.Slices.Select(s => (s.TierId, s.SliceKey, Since: WindowClose.WindowStart(s, state, from, input.Looks))).Distinct())
         {
-            await foreach (var record in _rechecks.ReadAsync(cell.TierId, cell.SliceKey, from, input.Now, cancellationToken).ConfigureAwait(false))
+            await foreach (var record in _rechecks.ReadAsync(cell.TierId, cell.SliceKey, cell.Since, input.Now, cancellationToken).ConfigureAwait(false))
                 rechecks.Add(record);
             if (_sentUp is null)
                 continue;
-            await foreach (var record in _sentUp.ReadAsync(cell.TierId, cell.SliceKey, from, input.Now, cancellationToken).ConfigureAwait(false))
+            await foreach (var record in _sentUp.ReadAsync(cell.TierId, cell.SliceKey, cell.Since, input.Now, cancellationToken).ConfigureAwait(false))
                 sentUp.Add(record);
         }
         var plants = new List<PlantRecord>();
@@ -190,20 +190,21 @@ public sealed class WindowCloser
                 $"{nameof(ISentUpRecheckStore)} to read the sample from.");
         var from = input.Now - input.Window;
         var before = from - input.Window;
+        var state = await _state.LoadAsync(cancellationToken).ConfigureAwait(false);
 
         var rechecks = new List<RecheckRecord>();
         var previous = new List<RecheckRecord>();
         var sentUp = new List<SentUpRecheck>();
         var previousSentUp = new List<SentUpRecheck>();
-        foreach (var cell in input.Slices.Select(s => (s.TierId, s.SliceKey)).Distinct())
+        foreach (var cell in input.Slices.Select(s => (s.TierId, s.SliceKey, Since: WindowClose.WindowStart(s, state, from, input.LooksBetweenCloses))).Distinct())
         {
-            await foreach (var record in _rechecks.ReadAsync(cell.TierId, cell.SliceKey, from, input.Now, cancellationToken).ConfigureAwait(false))
+            await foreach (var record in _rechecks.ReadAsync(cell.TierId, cell.SliceKey, cell.Since, input.Now, cancellationToken).ConfigureAwait(false))
                 rechecks.Add(record);
             await foreach (var record in _rechecks.ReadAsync(cell.TierId, cell.SliceKey, before, from, cancellationToken).ConfigureAwait(false))
                 previous.Add(record);
             if (_sentUp is null)
                 continue;
-            await foreach (var record in _sentUp.ReadAsync(cell.TierId, cell.SliceKey, from, input.Now, cancellationToken).ConfigureAwait(false))
+            await foreach (var record in _sentUp.ReadAsync(cell.TierId, cell.SliceKey, cell.Since, input.Now, cancellationToken).ConfigureAwait(false))
                 sentUp.Add(record);
             await foreach (var record in _sentUp.ReadAsync(cell.TierId, cell.SliceKey, before, from, cancellationToken).ConfigureAwait(false))
                 previousSentUp.Add(record);
@@ -215,7 +216,6 @@ public sealed class WindowCloser
                 plants.Add(record);
         }
 
-        var state = await _state.LoadAsync(cancellationToken).ConfigureAwait(false);
         var records = new WindowRecords(rechecks, previous, plants) { SentUp = sentUp, PreviousSentUp = previousSentUp };
         var result = WindowClose.Run(input, records, state);
         await _state.SaveAsync(result.State, cancellationToken).ConfigureAwait(false);

@@ -11,12 +11,16 @@ public sealed record WindowTightenInput
     /// <summary>The version of the patched snapshot, when the look moves anything.</summary>
     public required string Version { get; init; }
 
-    /// <summary>The look's time. The running window is [the last close (<see cref="WindowCloseState.ClosedAt"/>), <see cref="Now"/>).</summary>
+    /// <summary>
+    /// The look's time. The running window is [the last close (<see cref="WindowCloseState.ClosedAt"/>), <see cref="Now"/>), and for a slice whose window
+    /// spans several closes, from where that one starts (<see cref="WindowClose.WindowStart"/>).
+    /// </summary>
     public required DateTimeOffset Now { get; init; }
 
     /// <summary>
     /// How many times the running window is looked at between its closes — declared before the first look and the same at every look of the
-    /// window. Each look, and the close, judges at <see cref="TrustLedger.ConfidenceForLooks"/>(Looks + 1, <see cref="Confidence"/>): the
+    /// window. Each look, and the close, judges at <see cref="TrustLedger.ConfidenceForLooks"/>(Looks + 1, <see cref="Confidence"/>) —
+    /// (Looks + 1) × <see cref="WindowSlice.WindowCloses"/> for a slice whose window spans several closes: the
     /// window's chance of a bound-based tightening (agreement shown low, miss rate shown high) of a tier that meets its bar stays within the
     /// family confidence for these looks, spaced evenly in rechecks. The rules that read no bound — a seen must-catch miss on a stable tier,
     /// drift, a teacher shown unqualified — act whenever they are seen, so looks bring them forward. A look past the declared number is
@@ -117,7 +121,6 @@ public static partial class WindowClose
         if (input.Slices.GroupBy(s => (s.TierId, s.SliceKey)).FirstOrDefault(g => g.Count() > 1) is { } repeated)
             throw new ArgumentException($"Tier '{repeated.Key.TierId}' in slice '{repeated.Key.SliceKey}' is looked at twice.", nameof(input));
 
-        var confidence = TrustLedger.ConfidenceForLooks(input.Looks + 1, input.Confidence);
         var teacherConfidence = TrustLedger.ConfidenceForLooks(input.Looks + 1, input.Teacher.Confidence);
 
         var disqualified = new HashSet<string>(StringComparer.Ordinal);
@@ -135,17 +138,19 @@ public static partial class WindowClose
         var standings = state.Standings.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var demotions = state.Demotions.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var calls = state.Calls.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        var filling = state.OpenWindows.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var entries = inForce.Entries.ToDictionary(e => WindowCloseState.Key(e.TierId, e.SliceKey), e => e, StringComparer.Ordinal);
         var outcomes = new List<SliceTightening>();
         var moved = new List<WindowSlice>();
         foreach (var slice in input.Slices)
         {
             bool OfThisSlice(string tierId, string sliceKey) => tierId == slice.TierId && sliceKey == slice.SliceKey;
+            var open = Running(slice, state, from, input.Looks);
             if (slice.SentUpSampled && slice.Caught != 0)
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' declares {nameof(WindowSlice.SentUpSampled)} and gives a caught count of " +
                     $"{slice.Caught}; the sent-up decisions come in as a sample or as a count, not both.", nameof(input));
-            if (!slice.SentUpSampled && records.SentUp.Any(r => OfThisSlice(r.TierId, r.SliceKey) && r.DecidedAt >= from && r.DecidedAt < input.Now))
+            if (!slice.SentUpSampled && records.SentUp.Any(r => OfThisSlice(r.TierId, r.SliceKey) && r.DecidedAt >= open.Since && r.DecidedAt < input.Now))
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' has sampled judgments of sent-up decisions in the window and does not " +
                     $"declare {nameof(WindowSlice.SentUpSampled)}; they would be left out of its miss rate.", nameof(records));
@@ -165,7 +170,8 @@ public static partial class WindowClose
                     Rollback: false));
                 continue;
             }
-            var running = TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, confidence,
+            var running = TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, open.Since, input.Now, open.Caught + slice.Caught,
+                TightenConfidence(slice, input.Looks, input.Confidence) ?? input.Confidence,
                 sentUp: slice.SentUpSampled ? records.SentUp : null);
             var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: slice.TeacherTierId is { } teacher && disqualified.Contains(teacher));
@@ -176,6 +182,7 @@ public static partial class WindowClose
             {
                 standings[key] = step.Standing;
                 calls.Remove(key);
+                filling.Remove(key);   // judged on it; the next window starts where the running stretch does
                 if (step.To < step.From)
                 {
                     var pending = demotions.GetValueOrDefault(key) ?? new PendingDemotion(before, RolledBack: false);
@@ -231,6 +238,7 @@ public static partial class WindowClose
                 Standings = standings,
                 Calls = calls,
                 Demotions = demotions,
+                OpenWindows = filling,
                 DeclaredLooks = input.Looks,
                 LooksTaken = state.LooksTaken + 1,
             });

@@ -277,9 +277,18 @@ store to the closer. The slice is then computed from the sample, an empty one in
   decisions, and harder ones. Its standing was earned on the old mix. At the close after a lower tier's state changed, pass `WindowSlice.Drifted = true` for
   the tier above it: a stable one goes back to active and is rechecked at the active rate, an active one stays. If you list that tier in
   `Learners`, the same flag also counts toward retraining it. Where the middle tier's windows are too thin for
-  the close's `MinimumEffectiveSample`, close less often and look between the closes (`WindowCloser.TightenAsync`) rather than lower the sample: at
+  the close's `MinimumEffectiveSample`, give that slice a longer window rather than a smaller sample: at
   80 rechecks a week, a floor of 30 let a tier exactly at its target through in 24 % of simulated half-years, a four-week window in 2 %, and
   at 30 a week no floor released anything from one-week windows. `WindowSlice.Lifecycle` gives the tier its own floor when you still need one.
+
+**A window longer than the close, for the slices that need it.** `WindowSlice.WindowCloses = 4` on a slice of a weekly close gathers four weeks of
+its rechecks and judges a release on all of them at the fourth close; the closes before it only tighten, at the confidence of every judgement the
+window gets. The other slices close every week as before, and so does the snapshot. `Caught` and `Traffic` stay those of one close. The window ends early
+when the slice moves or a warning is raised (drift, a new teacher version, a teacher shown unqualified), and the next one starts at that close. In a
+simulation at 80 rechecks a week, a tier at 95 % against a target of 90 % was released in its fourth week, where one-week windows
+of the same floor (100) never released it; a settling tier that fell to 80 % was put back in its first week, where closing everything every four weeks took
+four. Closes of such a slice leave no gap: each starts where the last ended (`WindowCloseState.ClosedAt`). If you call `WindowClose.Run` yourself, give
+the slice's records from `WindowClose.WindowStart` on; `WindowCloser` does.
 
 A person can hold a slice: pass `SliceWindow.Freeze` (`SliceFreeze` — who, when, why, and the lowest rate a stable
 slice may be rechecked at) and the controller stops releasing it — no step toward active or stable, no window counted

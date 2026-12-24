@@ -70,10 +70,24 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// <summary>
     /// The rules this tier moves by in this slice, where they are not the close's (<see cref="ControllerPolicy.Lifecycle"/>); null follows
     /// the close's. On a ladder the middle tiers see what the ones below let through — fewer decisions, and harder ones — so the sample a window
-    /// must reach, or the promise itself, may need to be another there. The window's length and its confidence stay
-    /// the close's, and so does whether the work has a must-catch value (<see cref="TrustTargets.NothingMustBeCaught"/>).
+    /// must reach, or the promise itself, may need to be another there. The confidence stays the close's (for a longer window see
+    /// <see cref="WindowCloses"/>), and so does whether the work has a must-catch value (<see cref="TrustTargets.NothingMustBeCaught"/>).
     /// </summary>
     public LifecyclePolicy? Lifecycle { get; init; }
+
+    /// <summary>
+    /// How many closes this slice's window spans; 1 is the close's own window. A slice too thin to show anything in one gathers the rechecks of
+    /// several, while the others close as often as before: it is judged for release at the last of them, on all of it, and every close before
+    /// only tightens — at <see cref="TrustLedger.ConfidenceForLooks"/> of every judgement the window gets, looks between closes included. The recheck rate is sized for the longer window.
+    /// <para>
+    /// The window ends early, and the next starts at that close, when the standing moves or a live signal warns (a drift, a teacher that is
+    /// a new version or shown unqualified): what follows is judged on evidence taken after it. Another number here, or another number of
+    /// looks, starts it over from the last close. <see cref="Traffic"/> and <see cref="Caught"/> stay those of one close, which adds the counts up, and
+    /// a teacher is qualified on the plants of the close's own window. <see cref="LifecyclePolicy.StableWindows"/> and
+    /// <see cref="TrustTargets.HiddenMustCatchLimit"/> are of the slice's window, and a breach may go unseen that much longer.
+    /// </para>
+    /// </summary>
+    public int WindowCloses { get; init; } = 1;
 
     /// <summary>A person's hold on the slice.</summary>
     public SliceFreeze? Freeze { get; init; }
@@ -147,7 +161,10 @@ public sealed record WindowCloseInput
 }
 
 /// <summary>The recorded evidence a window's close reads.</summary>
-/// <param name="Rechecks">Recheck records of the closed window, any tier and slice (those outside a slice's cell are ignored).</param>
+/// <param name="Rechecks">
+/// Recheck records of the closed window, any tier and slice (those outside a slice's cell are ignored). For a slice whose window spans several
+/// closes, from <see cref="WindowClose.WindowStart"/> on.
+/// </param>
 /// <param name="PreviousRechecks">Recheck records of the stretch before it.</param>
 /// <param name="Plants">Plant records of the closed window, any teacher.</param>
 public sealed record WindowRecords(
@@ -155,7 +172,7 @@ public sealed record WindowRecords(
 {
     /// <summary>
     /// Sampled judgments of sent-up decisions of the closed window, for the slices that declare
-    /// <see cref="WindowSlice.SentUpSampled"/> (<see cref="PoolAccount.SentUp"/>).
+    /// <see cref="WindowSlice.SentUpSampled"/> (<see cref="PoolAccount.SentUp"/>) — from the same start as <see cref="Rechecks"/>.
     /// </summary>
     public IReadOnlyList<SentUpRecheck> SentUp { get; init; } = [];
 
@@ -173,6 +190,14 @@ public sealed record ReleaseCall(SliceStanding From, TrustState To, bool Decline
 /// <param name="Began">The standing the window began with — what the window's rollback is judged from, however many looks moved the slice.</param>
 /// <param name="RolledBack">A look of the window already demanded the rollback (<see cref="RollbackRule.Demands"/>); it is not demanded again.</param>
 public sealed record PendingDemotion(SliceStanding Began, bool RolledBack);
+
+/// <summary>A slice's window that spans several closes and has not had them all (<see cref="WindowSlice.WindowCloses"/>).</summary>
+/// <param name="Since">Where it starts.</param>
+/// <param name="Closes">The closes it has had.</param>
+/// <param name="Of">The closes it spans.</param>
+/// <param name="Looks">The looks between closes it was declared to have, at each.</param>
+/// <param name="Caught">The must-catch decisions counted at the closes it has had (<see cref="WindowSlice.Caught"/>).</param>
+public sealed record OpenWindow(DateTimeOffset Since, int Closes, int Of, int Looks, int Caught);
 
 /// <summary>What the driver keeps between windows — nothing else. Standings are the committed ones; a release awaiting approval is not in it until a person approves and the caller commits it.</summary>
 public sealed record WindowCloseState
@@ -198,6 +223,12 @@ public sealed record WindowCloseState
     /// <see cref="RetrainSignals.Demoted"/>, once, and forgets them. Empty in a state kept before there were looks between closes.
     /// </summary>
     public IReadOnlyDictionary<string, PendingDemotion> Demotions { get; init; } = new Dictionary<string, PendingDemotion>();
+
+    /// <summary>
+    /// The windows that span several closes and are still filling, by <see cref="Key"/>. A slice whose window is one close, or that just had its
+    /// last, has none.
+    /// </summary>
+    public IReadOnlyDictionary<string, OpenWindow> OpenWindows { get; init; } = new Dictionary<string, OpenWindow>();
 
     /// <summary>The end of the last close — where the running window starts; null before the first close, or in a state kept before there were looks between closes.</summary>
     public DateTimeOffset? ClosedAt { get; init; }
@@ -343,9 +374,6 @@ public static partial class WindowClose
             throw new ArgumentException(
                 $"The window was looked at between its closes from {state.ClosedAt:O}, the last close, and this close starts its window at {from:O}; " +
                 "the looks and the close judge one window, so the close's window starts where the last close ended.", nameof(input));
-        var tightenConfidence = input.LooksBetweenCloses > 0
-            ? TrustLedger.ConfidenceForLooks(input.LooksBetweenCloses + 1, input.Confidence)
-            : (double?)null;
 
         // The teachers: one qualification per teacher tier, from plants of the closed window at the teacher's current version.
         var teachers = new Dictionary<string, TeacherOutcome>(StringComparer.Ordinal);
@@ -364,6 +392,7 @@ public static partial class WindowClose
 
         var windows = new List<SliceWindow>(input.Slices.Count);
         var others = new List<OtherCheckers>();
+        var filling = new Dictionary<string, OpenWindow>(StringComparer.Ordinal);
         foreach (var slice in input.Slices)
         {
             bool OfThisSlice(string tierId, string sliceKey) => tierId == slice.TierId && sliceKey == slice.SliceKey;
@@ -371,32 +400,49 @@ public static partial class WindowClose
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' declares {nameof(WindowSlice.SentUpSampled)} and gives a caught count of " +
                     $"{slice.Caught}; the sent-up decisions come in as a sample or as a count, not both.", nameof(input));
-            if (!slice.SentUpSampled && records.SentUp.Any(r => OfThisSlice(r.TierId, r.SliceKey) && r.DecidedAt >= from && r.DecidedAt < input.Now))
+            if (!slice.SentUpSampled && records.SentUp.Any(r => OfThisSlice(r.TierId, r.SliceKey) && r.DecidedAt >= WindowStart(slice, state, from, input.LooksBetweenCloses) && r.DecidedAt < input.Now))
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' has sampled judgments of sent-up decisions in the window and does not " +
                     $"declare {nameof(WindowSlice.SentUpSampled)}; they would be left out of its miss rate.", nameof(records));
 
-            var standing = state.Standings.GetValueOrDefault(WindowCloseState.Key(slice.TierId, slice.SliceKey)) ?? SliceStanding.New(slice.TierVersion, input.Now);
+            var key = WindowCloseState.Key(slice.TierId, slice.SliceKey);
+            var open = Running(slice, state, from, input.LooksBetweenCloses);
+            if (open.Closes > 0 && state.ClosedAt != from)
+                throw new ArgumentException(
+                    $"The window of tier '{slice.TierId}' in slice '{slice.SliceKey}' has had {open.Closes} of its {open.Of} closes, the last at " +
+                    $"{state.ClosedAt:O}, and this close starts at {from:O}; a window that spans several closes has no gap between them, so the " +
+                    "close starts where the last one ended.", nameof(input));
+            var since = open.Since;
+            var closes = open.Closes + 1;
+            var caught = open.Caught + slice.Caught;
+            var confidence = TightenConfidence(slice, input.LooksBetweenCloses, input.Confidence);
+            var standing = state.Standings.GetValueOrDefault(key) ?? SliceStanding.New(slice.TierVersion, input.Now);
             var teacher = slice.TeacherTierId is { } id ? teachers[id] : null;
-            var mixed = CheckedByOthersThan(slice, records.Rechecks, from, input.Now);
+            var mixed = CheckedByOthersThan(slice, records.Rechecks, since, input.Now);
             if (mixed is not null)
                 others.Add(mixed);
-            LedgerCell Cell(IEnumerable<RecheckRecord> rechecks, double confidence) => TrustLedger.Compute(
-                rechecks, slice.TierId, slice.SliceKey, from, input.Now, slice.Caught, confidence, sentUp: slice.SentUpSampled ? records.SentUp : null);
+            LedgerCell Cell(IEnumerable<RecheckRecord> rechecks, double at) => TrustLedger.Compute(
+                rechecks, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: slice.SentUpSampled ? records.SentUp : null);
             // Released on what the declared teacher judged; tightened on everything, as disagreement with any tier above is a warning.
             var othersNamed = mixed is { ByTier.Count: > 0 };
             var cell = Cell(othersNamed ? records.Rechecks.Where(r => r.CheckedBy is null || r.CheckedBy == slice.TeacherTierId) : records.Rechecks, input.Confidence);
-            var tightenCell = othersNamed || tightenConfidence is not null ? Cell(records.Rechecks, tightenConfidence ?? input.Confidence) : null;
+            var tightenCell = othersNamed || confidence is not null ? Cell(records.Rechecks, confidence ?? input.Confidence) : null;
+            // Whether a teacher's version is new at this close: against the stretch before it, and the closes its window has already had.
+            var judged = records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.DecidedAt, r.CheckedBy, r.CheckedByVersion))
+                .Concat(records.SentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.DecidedAt, r.CheckedBy, r.CheckedByVersion)))
+                .Where(r => r.DecidedAt >= since && r.DecidedAt < input.Now).ToList();
             var versionChanged = TeacherVersions.AnyNewVersion(
                 records.PreviousRechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))
-                    .Concat(records.PreviousSentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))),
-                records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))
-                    .Concat(records.SentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion))));
+                    .Concat(records.PreviousSentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion)))
+                    .Concat(judged.Where(r => r.DecidedAt < from).Select(r => (r.CheckedBy, r.CheckedByVersion))),
+                judged.Where(r => r.DecidedAt >= from).Select(r => (r.CheckedBy, r.CheckedByVersion)));
             var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: teacher?.Disqualified ?? false, TeacherVersionChanged: versionChanged);
             windows.Add(new SliceWindow(slice.TierId, slice.SliceKey, slice.Pool, standing, cell, teacher?.Qualified ?? true, signals, slice.Traffic)
             {
                 TightenWindow = tightenCell,
+                WindowCloses = slice.WindowCloses,
+                ClosesSoFar = closes,
                 Lifecycle = slice.Lifecycle,
                 OtherKnobRates = slice.OtherKnobRates,
                 Freeze = slice.Freeze,
@@ -405,13 +451,21 @@ public static partial class WindowClose
                 AbstainExpectedLossAbove = slice.AbstainExpectedLossAbove,
                 Calibrated = slice.Calibrated,
             });
+            if (closes < slice.WindowCloses && !signals.Drifted && !signals.TeacherDisqualified && !signals.TeacherVersionChanged)
+                filling[key] = open with { Closes = closes, Caught = caught };
         }
 
         var step = TrustController.Close(input.Version, input.Now, windows, input.Policy, input.SliceKeyVersion, input.Backlogs);
 
         var standings = state.Standings.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         foreach (var outcome in step.Slices)
-            standings[WindowCloseState.Key(outcome.TierId, outcome.SliceKey)] = outcome.Committed;
+        {
+            var key = WindowCloseState.Key(outcome.TierId, outcome.SliceKey);
+            standings[key] = outcome.Committed;
+            // A standing that moved was judged on this window; the next one starts here.
+            if (state.Standings.TryGetValue(key, out var before) && before != outcome.Committed)
+                filling.Remove(key);
+        }
         var qualified = state.QualifiedTeachers.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         foreach (var teacher in teachers.Values)
             qualified[teacher.TierId] = teacher.Qualified;
@@ -437,6 +491,12 @@ public static partial class WindowClose
 
         var calls = new Dictionary<string, ReleaseCall>(StringComparer.Ordinal);
         var toAsk = new List<SliceOutcome>();
+        // A slice whose window is still filling was not judged for release: what a person was asked, or declined, stands.
+        foreach (var key in windows.Where(w => w.ClosesSoFar < w.WindowCloses).Select(w => WindowCloseState.Key(w.TierId, w.SliceKey)))
+        {
+            if (state.Calls.TryGetValue(key, out var asked) && asked.From == standings[key])
+                calls[key] = asked;
+        }
         foreach (var outcome in step.AwaitingApproval)
         {
             var key = WindowCloseState.Key(outcome.TierId, outcome.SliceKey);
@@ -451,9 +511,40 @@ public static partial class WindowClose
         }
 
         return new WindowCloseResult(step, [.. teachers.Values], retrains,
-            new WindowCloseState { Standings = standings, QualifiedTeachers = qualified, Calls = calls, ClosedAt = input.Now })
+            new WindowCloseState { Standings = standings, QualifiedTeachers = qualified, Calls = calls, OpenWindows = filling, ClosedAt = input.Now })
         { ToAsk = toAsk, CheckedByOthers = others };
     }
+
+    /// <summary>
+    /// Where the window of <paramref name="slice"/> starts, for a judgement whose own window starts at <paramref name="from"/> (a close's
+    /// <see cref="WindowCloseInput.Now"/> − <see cref="WindowCloseInput.Window"/>, or the last close for a look): <paramref name="from"/> itself, or
+    /// earlier for a slice whose window spans several closes and is still filling. The records given for the slice reach back to it.
+    /// </summary>
+    /// <param name="slice">The slice.</param>
+    /// <param name="state">The kept state.</param>
+    /// <param name="from">Where the judgement's own window starts.</param>
+    /// <param name="looks">The looks between closes the judgement declares.</param>
+    public static DateTimeOffset WindowStart(WindowSlice slice, WindowCloseState state, DateTimeOffset from, int looks)
+    {
+        ArgumentNullException.ThrowIfNull(slice);
+        ArgumentNullException.ThrowIfNull(state);
+        return Running(slice, state, from, looks).Since;
+    }
+
+    // The slice's window as the judgement finds it: the one still filling, when it was declared as it is now, or one that starts at `from`.
+    private static OpenWindow Running(WindowSlice slice, WindowCloseState state, DateTimeOffset from, int looks)
+    {
+        if (slice.WindowCloses < 1)
+            throw new ArgumentOutOfRangeException(nameof(slice), slice.WindowCloses,
+                $"The window of tier '{slice.TierId}' in slice '{slice.SliceKey}' spans one close or more.");
+        return state.OpenWindows.TryGetValue(WindowCloseState.Key(slice.TierId, slice.SliceKey), out var open) && open.Of == slice.WindowCloses && open.Looks == looks
+            ? open
+            : new OpenWindow(from, 0, slice.WindowCloses, looks, 0);
+    }
+
+    // The confidence of the tightening of a window judged more than once; null when its close is its only judgement.
+    private static double? TightenConfidence(WindowSlice slice, int looks, double family)
+        => slice.WindowCloses * (looks + 1) is > 1 and var judgements ? TrustLedger.ConfidenceForLooks(judgements, family) : null;
 
     private static OtherCheckers? CheckedByOthersThan(WindowSlice slice, IReadOnlyList<RecheckRecord> rechecks, DateTimeOffset from, DateTimeOffset to)
     {

@@ -19,9 +19,13 @@ All notable changes to HoneAI are documented here. The format follows
   (`BacklogChange`, `WindowsToClear`). A consumer that took the backlog out of the budget itself read `OverBudget` while its backlog was shrinking:
   give the whole capacity and the backlog instead.
 - **A tier in a slice can move by rules of its own** (`WindowSlice.Lifecycle`, `SliceWindow.Lifecycle`; the close's policy where none is given) — on a
-  ladder a middle tier sees fewer and harder decisions than the lowest. The window's length and confidence stay one per close, and rules that differ on
+  ladder a middle tier sees fewer and harder decisions than the lowest. The confidence stays one per close, and rules that differ on
   `NothingMustBeCaught` are refused. `BudgetRequest.RateFloor`
   carries a slice's own floor.
+- **A slice can have a window longer than the close** (`WindowSlice.WindowCloses`, 1 unless set). A slice too thin to show anything in one close gathers several
+  and is judged for release at the last, while the others close as often as before; the closes and looks in between tighten it on
+  everything gathered so far, and its recheck rate is sized for the longer window. The kept state holds the windows still filling
+  (`WindowCloseState.OpenWindows`; a state kept before reads as none). `SliceWindow.WindowCloses` and `ClosesSoFar` say the same to `TrustController.Close`.
 - **A close reports the slices whose rechecks were judged by a tier other than the declared teacher** (`WindowCloseResult.CheckedByOthers`): how many,
   by whom, and how many name nobody.
 - **A blind recheck also checks the tiers in shadow** (`RecheckRecords.FromShadow(decision, recheck, policy)`): on a ladder of three tiers, the

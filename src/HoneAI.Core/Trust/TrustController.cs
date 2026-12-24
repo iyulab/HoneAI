@@ -55,6 +55,14 @@ public sealed record SliceWindow(
     /// </summary>
     public LedgerCell? TightenWindow { get; init; }
 
+    /// <summary>
+    /// How many closes <see cref="Window"/> spans when it is whole (<see cref="WindowSlice.WindowCloses"/>). The rate the slice needs is sized for it.
+    /// </summary>
+    public int WindowCloses { get; init; } = 1;
+
+    /// <summary>The closes <see cref="Window"/> has had, this one included. Under <see cref="WindowCloses"/> it is still filling: it may tighten, and nothing is released on it.</summary>
+    public int ClosesSoFar { get; init; } = 1;
+
     /// <summary>The rules this slice moves by, where they are not the controller's (<see cref="ControllerPolicy.Lifecycle"/>); null follows the controller's.</summary>
     public LifecyclePolicy? Lifecycle { get; init; }
 
@@ -162,12 +170,19 @@ public static class TrustController
         {
             s.Freeze?.Validate();
             var lifecycle = LifecycleOf(s.TierId, s.SliceKey, s.Lifecycle, policy);
-            var step = TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, lifecycle, now, s.TightenWindow);
+            if (s.WindowCloses < 1 || s.ClosesSoFar < 1 || s.ClosesSoFar > s.WindowCloses)
+                throw new ArgumentOutOfRangeException(nameof(slices), s.ClosesSoFar,
+                    $"The window of tier '{s.TierId}' in slice '{s.SliceKey}' has had between 1 and all of the closes it spans ({s.WindowCloses}).");
+            var step = s.ClosesSoFar == s.WindowCloses
+                ? TrustLifecycle.Release(s.Standing, s.Window, s.TeacherQualified, s.Signals, lifecycle, now, s.TightenWindow)
+                : TrustLifecycle.Tighten(s.Standing, s.TightenWindow ?? s.Window, s.Signals, lifecycle, now);
+            if (s.ClosesSoFar < s.WindowCloses && step.Standing == s.Standing)
+                step = step with { Reason = $"{step.Reason}; close {s.ClosesSoFar} of {s.WindowCloses} of its window, judged for release at the last" };
             var held = s.Freeze is not null && Loosens(s.Standing, step.Standing);
             if (held)
                 step = new StandingChange(s.Standing.State, s.Standing.State, $"{s.Freeze!.Describe()}; held: {step.Reason}", false, s.Standing);
             var committed = step.AwaitsApproval ? s.Standing : step.Standing;
-            return (Slice: s, Step: step, Committed: committed, Need: RecheckRate.Solve(lifecycle, s.Traffic), Held: held, Targets: lifecycle.Targets);
+            return (Slice: s, Step: step, Committed: committed, Need: RecheckRate.Solve(lifecycle, new SliceTraffic(s.Traffic.Decisions * s.WindowCloses, s.Traffic.Caught * s.WindowCloses)), Held: held, Targets: lifecycle.Targets);
         }).ToList();
 
         var pools = new Dictionary<string, BudgetAllocation>(StringComparer.Ordinal);
@@ -177,7 +192,7 @@ public static class TrustController
             var activeSpend = pool.Where(j => j.Committed.State == TrustState.Active)
                 .Sum(j => policy.Issue.ActiveRate * j.Slice.Traffic.Decisions);
             var requests = pool.Where(j => j.Committed.State == TrustState.Stable)
-                .Select(j => new BudgetRequest(Key(j.Slice), j.Slice.Traffic.Decisions, j.Need, Exposure(j.Slice.Window)) { RateFloor = j.Targets.RateFloor })
+                .Select(j => new BudgetRequest(Key(j.Slice), j.Slice.Traffic.Decisions, j.Need, Exposure(j.Slice.Window) / j.Slice.ClosesSoFar) { RateFloor = j.Targets.RateFloor })
                 .ToList();
             var allocation = RecheckBudget.Allocate(Math.Max(0, policy.PoolBudgets[pool.Key] - activeSpend), requests, policy.Lifecycle.Targets.RateFloor,
                 backlogs?.GetValueOrDefault(pool.Key));
