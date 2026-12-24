@@ -566,6 +566,32 @@ public class ModelLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunThatNamesItsBaseline_IsComparedWithIt_AndKeepsTheRulesItWasDecidedBy()
+    {
+        var mloop = new FakeMLoop { CompletedExperimentId = "exp-9" };                    // nothing in production
+        mloop.Evaluations["exp-9"] = new MLoopEvaluation("exp-9", new Dictionary<string, double>(),
+            Paired: new MLoopPairedComparison("error_rate", 120, 0.2, 0.1, 0.1, 0.05, 0.15, "Worse"));
+        var file = Path.Combine(Path.GetTempPath(), $"runs-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            await new ModelLifecycle(mloop, new EvidencePromotionGate(mloop, new EvidenceCriteria { EvaluationDataPath = "eval.csv" }),
+                new JsonlLifecycleStore(file), pollDelay: NoDelay, runIdFactory: () => "run-1")
+                .StartAsync(new LifecycleRequest(Train) { BaselineExperimentId = "exp-5" });
+
+            Assert.Null(mloop.Promoted);
+            Assert.Equal("exp-5", Assert.Single(mloop.EvaluationsAsked).Against);
+            var kept = await new JsonlLifecycleStore(file).GetAsync("run-1");             // read back from the file, not from memory
+            Assert.Equal("exp-5", kept!.Request!.BaselineExperimentId);
+            Assert.Equal([(PromotionRuleNames.Rows, true), (PromotionRuleNames.LossDifferenceUpper, false)],
+                kept.PromotionRules!.Select(r => (r.Name, r.Passed)));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task RollBack_PutsBackWhatThePromotionReplaced_OnlyWhileTheRunsModelIsStillInProduction()
     {
         var mloop = new FakeMLoop { CompletedExperimentId = "exp-9", ProductionExperimentId = "exp-2" };
@@ -817,7 +843,7 @@ public class ModelLifecycleTests : IDisposable
             EvaluationsAsked.Add(request);
             var id = request.ExperimentId ?? ProductionExperimentId!;
             var evaluation = Evaluations[id];
-            return Task.FromResult(request.Against is null ? evaluation with { Paired = null, Against = null } : evaluation with { Against = ProductionExperimentId });
+            return Task.FromResult(request.Against is null ? evaluation with { Paired = null, Against = null } : evaluation with { Against = request.Against == "production" ? ProductionExperimentId : request.Against });
         }
 
         public List<(string Model, string? To)> RolledBack { get; } = new();

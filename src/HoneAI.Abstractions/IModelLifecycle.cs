@@ -104,6 +104,9 @@ public sealed record LifecycleRun(string RunId, string Status, IReadOnlyList<Lif
     /// </summary>
     public bool ProvenNoWorse { get; init; }
 
+    /// <summary>The rules the gate decided by, each with its value, limit and outcome (<see cref="PromotionVerdict.Rules"/>); null before it decided, or from a gate that judges by none.</summary>
+    public IReadOnlyList<PromotionRule>? PromotionRules { get; init; }
+
     /// <summary>When the run was last saved.</summary>
     public DateTimeOffset? UpdatedAt { get; init; }
 
@@ -139,7 +142,11 @@ public interface ILifecycleStore
 /// </param>
 public sealed record LifecycleRequest(
     MLoopTrainRequest Training, string? ReviewId = null, string? Trigger = null, MLoopSampleRequest? Feedback = null,
-    TrainingSetManifest? TrainingSet = null);
+    TrainingSetManifest? TrainingSet = null)
+{
+    /// <summary>The experiment the trained model is to be compared with at the promotion gate (<see cref="PromotionCandidate.BaselineExperimentId"/>); null: the one in MLoop's production.</summary>
+    public string? BaselineExperimentId { get; init; }
+}
 
 /// <summary>
 /// Orchestrates a model reliability lifecycle — export→train→evaluate→review(HITL)→promote —

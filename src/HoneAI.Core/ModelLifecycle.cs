@@ -227,6 +227,7 @@ public sealed class ModelLifecycle : IModelLifecycle
                     Warnings = run.Warnings,
                     TrainedAt = run.TrainedAt,
                     TrainingSet = run.Request?.TrainingSet,
+                    BaselineExperimentId = run.Request?.BaselineExperimentId,
                 }, cancellationToken).ConfigureAwait(false);
                 if (verdict.Decision == PromotionDecision.Wait)
                 {
@@ -236,7 +237,7 @@ public sealed class ModelLifecycle : IModelLifecycle
                 }
 
                 var promote = verdict.Decision == PromotionDecision.Promote;
-                run = await RecordAsync(run with { ProvenNoWorse = promote && verdict.ProvenNoWorse }, LifecycleStage.Review,
+                run = await RecordAsync(run with { ProvenNoWorse = promote && verdict.ProvenNoWorse, PromotionRules = verdict.Rules }, LifecycleStage.Review,
                     promote ? "completed" : "rejected", verdict.Reason, verdict.DecidedBy, cancellationToken, verdict.By).ConfigureAwait(false);
                 if (!promote)
                     return await SaveAsync(run with { Status = "completed" }, cancellationToken).ConfigureAwait(false); // completed without promotion

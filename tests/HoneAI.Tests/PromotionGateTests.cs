@@ -88,6 +88,73 @@ public class PromotionGateTests
     }
 
     [Fact]
+    public async Task Evidence_ComparesWithTheBaselineTheCandidateNames_ThoughNothingIsInProduction()
+    {
+        var criteria = new EvidenceCriteria { EvaluationDataPath = "eval.csv", MustCatch = ["danger"] };
+        var (gate, mloop) = Evidence(criteria, Scored("exp-4", 0.02, 0.08), Scored("exp-3", 0, 0));
+        mloop.Production = null;                                            // the consumer keeps what it uses in its own registry
+
+        var verdict = await gate.JudgeAsync(Candidate with { BaselineExperimentId = "exp-3" });
+
+        Assert.Equal(PromotionDecision.Refuse, verdict.Decision);           // a worse candidate, once promoted as «the first model»
+        Assert.Contains("candidate − exp-3", verdict.Reason);
+        Assert.Equal("exp-3", mloop.Asked[0].Against);
+        Assert.Equal("exp-3", mloop.Asked[1].ExperimentId);
+    }
+
+    [Theory]
+    [InlineData("exp-9", "no such experiment")]
+    [InlineData("exp-4", "the candidate itself")]
+    [InlineData(" ", "empty text")]
+    public async Task Evidence_RefusesABaselineThatIsNamedAndCannotBeCompared_NeverAFirstModel(string baseline, string why)
+    {
+        var (gate, mloop) = Evidence(null, Scored("exp-4", -0.04, 0.0));
+        mloop.Production = null;
+
+        var verdict = await gate.JudgeAsync(Candidate with { BaselineExperimentId = baseline });
+
+        Assert.Equal(PromotionDecision.Refuse, verdict.Decision);
+        Assert.Contains(why, verdict.Reason);
+    }
+
+    [Fact]
+    public async Task Evidence_ReportsEveryRule_AlsoAfterTheFirstThatFailed()
+    {
+        var criteria = new EvidenceCriteria { EvaluationDataPath = "eval.csv", Margin = 0.01, MustCatch = ["danger"], MustCatchRecallMargin = 0.02 };
+        var (gate, _) = Evidence(criteria,
+            Scored("exp-4", -0.02, 0.03, rows: 12, counts: [[98, 2], [12, 88]]),
+            Scored("exp-2", 0, 0, counts: [[90, 10], [5, 95]]));
+
+        var verdict = await gate.JudgeAsync(Candidate);
+
+        Assert.Equal(PromotionDecision.Refuse, verdict.Decision);
+        Assert.Collection(verdict.Rules!,
+            r => Assert.Equal((PromotionRuleNames.Rows, 12d, 30d, true, false), (r.Name, r.Value, r.Limit, r.AtLeast, r.Passed)),
+            r => Assert.Equal((PromotionRuleNames.LossDifferenceUpper, 0.03, 0.01, false, false), (r.Name, r.Value, r.Limit, r.AtLeast, r.Passed)),
+            r =>
+            {
+                Assert.Equal((PromotionRuleNames.MustCatchRecall, true, false), (r.Name, r.AtLeast, r.Passed));
+                Assert.Equal(0.88, r.Value!.Value, 6);
+                Assert.Equal(0.93, r.Limit!.Value, 6);
+            });
+        Assert.All(verdict.Rules!, r => Assert.Contains(r.Detail, verdict.Reason));
+
+        var (passes, _) = Evidence(null, Scored("exp-4", -0.04, 0.0));
+        Assert.All((await passes.JudgeAsync(Candidate)).Rules!, r => Assert.True(r.Passed));
+    }
+
+    [Fact]
+    public async Task Evidence_RefusesAnIntervalWithoutAnUpperEnd()
+    {
+        var (gate, _) = Evidence(null, Scored("exp-4", double.NaN, double.NaN));
+
+        var verdict = await gate.JudgeAsync(Candidate);
+
+        Assert.Equal(PromotionDecision.Refuse, verdict.Decision);
+        Assert.Null(verdict.Rules![1].Value);
+    }
+
+    [Fact]
     public async Task Review_WaitsForTheDecision_ThenFollowsIt()
     {
         var reviews = new InMemoryReviewStore();
@@ -115,7 +182,13 @@ public class PromotionGateTests
         {
             Asked.Add(request);
             var evaluation = Evaluations[request.ExperimentId!];
-            return Task.FromResult(request.Against is null ? evaluation with { Paired = null } : evaluation with { Against = Production });
+            if (request.Against is null)
+                return Task.FromResult(evaluation with { Paired = null });
+            // As the server: `production` or an experiment id, and 404 for one the model does not have.
+            var against = request.Against == "production" ? Production : request.Against;
+            if (against is null || (against != Production && !Evaluations.ContainsKey(against)))
+                throw new MLoopClientException($"against {request.Against}: no such experiment.", System.Net.HttpStatusCode.NotFound);
+            return Task.FromResult(evaluation with { Against = against });
         }
 
         public Task<MLoopRollback> RollbackAsync(string model, string? to = null, CancellationToken ct = default) => throw new NotSupportedException();

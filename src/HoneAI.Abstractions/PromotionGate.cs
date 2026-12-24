@@ -31,8 +31,38 @@ public sealed record PromotionCandidate(string RunId, string Model, string Exper
     /// <summary>When its training completed.</summary>
     public DateTimeOffset? TrainedAt { get; init; }
 
+    /// <summary>
+    /// The experiment the candidate is to be compared with (<see cref="LifecycleRequest.BaselineExperimentId"/>); null: the one in
+    /// MLoop's production. For a consumer that keeps which version it uses in a registry of its own and predicts by experiment:
+    /// nothing is in production there, and without a name every candidate reads as the first model. An experiment that is named and
+    /// not there is a refusal, never a first model. Read by <c>EvidencePromotionGate</c>.
+    /// </summary>
+    public string? BaselineExperimentId { get; init; }
+
     /// <summary>What it learned from, when the run was given it (<see cref="LifecycleRequest.TrainingSet"/>).</summary>
     public TrainingSetManifest? TrainingSet { get; init; }
+}
+
+/// <summary>One rule a promotion gate judged by: what was measured, the limit it was held to, and whether it held.</summary>
+/// <param name="Name">Which rule — for <c>EvidencePromotionGate</c>, one of <see cref="PromotionRuleNames"/>.</param>
+/// <param name="Value">What was measured; null when it could not be.</param>
+/// <param name="Limit">The limit; null when it depends on a measurement that could not be made.</param>
+/// <param name="AtLeast">The value must be at least the limit; false: at most.</param>
+/// <param name="Passed">Whether it held. A rule that could not be measured did not.</param>
+/// <param name="Detail">The rule's outcome in words.</param>
+public sealed record PromotionRule(string Name, double? Value, double? Limit, bool AtLeast, bool Passed, string Detail);
+
+/// <summary>The rules <c>EvidencePromotionGate</c> reports (<see cref="PromotionRule.Name"/>).</summary>
+public static class PromotionRuleNames
+{
+    /// <summary>Held-out rows both models answered, against the fewest the comparison may rest on.</summary>
+    public const string Rows = "rows";
+
+    /// <summary>The upper end of the paired interval for candidate − baseline loss, against the registered margin.</summary>
+    public const string LossDifferenceUpper = "loss_difference_upper";
+
+    /// <summary>The candidate's recall of the must-catch classes, against the baseline's less the registered margin.</summary>
+    public const string MustCatchRecall = "must_catch_recall";
 }
 
 /// <summary>A promotion gate's decision, and why.</summary>
@@ -42,10 +72,16 @@ public sealed record PromotionCandidate(string RunId, string Model, string Exper
 public sealed record PromotionVerdict(PromotionDecision Decision, string? Reason, JudgeKind DecidedBy)
 {
     /// <summary>
-    /// The candidate was shown no worse than the model in production — the evidence a tier's new version keeps its
+    /// The candidate was shown no worse than the model it was compared with — the evidence a tier's new version keeps its
     /// standing on (<c>LiveSignals.VersionProvenNoWorse</c>) instead of starting again in shadow.
     /// </summary>
     public bool ProvenNoWorse { get; init; }
+
+    /// <summary>
+    /// Every rule the gate judged by, each with its value, limit and outcome — also the ones after the first that failed. Null from a
+    /// gate that judges by none (a person's review), or when nothing was compared.
+    /// </summary>
+    public IReadOnlyList<PromotionRule>? Rules { get; init; }
 
     /// <summary>Who decided, when a person did — a review's <see cref="ReviewDecision.ReviewerKey"/>; null for evidence.</summary>
     public string? By { get; init; }

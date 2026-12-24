@@ -537,7 +537,10 @@ The review stage is a promotion gate (`IPromotionGate`); a person's review (`Rev
 production are scored on the same held-out labels (`LabelShare.Evaluation`, written to a file in the MLoop project)
 and paired per row (MLoop `POST /evaluate` with `against`), and the candidate is promoted when the upper end of the
 interval for its loss minus production's stays within a margin you register beforehand — with, when you name the
-must-catch classes, a recall of them no lower than production's. Thin evidence refuses; production stays. A
+must-catch classes, a recall of them no lower than production's. Thin evidence refuses; production stays. If you
+keep the version in use in a registry of your own and leave MLoop's production empty, name that experiment on each
+run (`LifecycleRequest.BaselineExperimentId`): without it every candidate is a first model and is promoted. The
+verdict lists each rule with its value, limit and outcome (`PromotionVerdict.Rules`, `LifecycleRun.PromotionRules`). A
 promotion it makes sets `LifecycleRun.ProvenNoWorse` — the new version keeps its standing in the trust lifecycle
 (`LiveSignals.VersionProvenNoWorse`) instead of starting again in shadow.
 

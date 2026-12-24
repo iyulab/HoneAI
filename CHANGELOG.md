@@ -8,6 +8,13 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- **A candidate can name the experiment it is compared with** (`PromotionCandidate.BaselineExperimentId`, `LifecycleRequest.BaselineExperimentId`; production
+  where none is named). A consumer that trains with `promote: false` and keeps the version it uses in its own registry has nothing in MLoop's
+  production, so `EvidencePromotionGate` read every candidate as the first model and promoted it, a worse one too. A baseline that is named and not
+  there refuses. If you keep such a registry, name the version in use on every candidate.
+- **A promotion verdict carries every rule it was judged by** (`PromotionVerdict.Rules`, kept on the run as `LifecycleRun.PromotionRules`): value, limit and
+  outcome of the held-out rows, the upper end of the interval and the must-catch recall (`PromotionRuleNames`). All are judged also after one
+  failed, and the reason names every one that did; a refusal therefore asks MLoop for the baseline's must-catch recall too.
 - **Work that has no must-catch value by definition can say so** (`TrustTargets.NothingMustBeCaught`). A release then asks for no miss
   condition and the recheck rate is sized by the agreement alone, where such work had to accept a number of hidden misses it does not have
   (`HiddenMustCatchLimit`; the two together are refused). `PolicySnapshot.NothingMustBeCaught` and the reason of a release record it. It is
@@ -41,6 +48,10 @@ All notable changes to HoneAI are documented here. The format follows
   well, or the tier in shadow waits.
 - The reason a slice is held for want of a must-catch decision names a longer window first, and says what `HiddenMustCatchLimit` accepts: it was shown to
   work that does have a must-catch value too, where following it allows real misses.
+
+### Fixed
+
+- `EvidencePromotionGate` refuses a paired interval that comes without an upper end; it was read as within the margin.
 
 ## [0.26.1] - 2026-12-23
 

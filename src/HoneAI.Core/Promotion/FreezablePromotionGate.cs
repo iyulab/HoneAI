@@ -38,6 +38,6 @@ public sealed class FreezablePromotionGate : IPromotionGate
         freeze.Validate();
         return new(PromotionDecision.Wait,
             $"{freeze.Describe()}; held: {verdict.Reason ?? "it would be promoted"}", JudgeKind.Human)
-        { By = freeze.By };
+        { By = freeze.By, Rules = verdict.Rules };
     }
 }
