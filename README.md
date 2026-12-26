@@ -21,7 +21,8 @@ It is built on four ideas:
    (shadow → active → stable, carried in a policy snapshot), and only with an
    answer it may settle; answers that must never be missed always go to the top,
    whatever a tier between makes of them.
-   Confidence is not a licence to settle.
+   Confidence is not a licence to settle — [compared with a confidence threshold](docs/confidence-threshold.md),
+   HoneAI keeps the promise in every slice and asks people more often for it.
 2. **Blind rechecks with recorded odds** — a share of the decisions a lower tier
    settles is drawn, deterministically and with its probability π recorded
    before anyone above answers, to be judged again by a tier above that never sees

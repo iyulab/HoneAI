@@ -8,6 +8,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- [HoneAI against a confidence threshold](docs/confidence-threshold.md): on public data HoneAI asks people more often for the same promise and keeps it in every
+  slice; with the conditions, what it does not show and the code to run it again (`benchmarks/confidence-threshold`).
 - **A candidate can name the experiment it is compared with** (`PromotionCandidate.BaselineExperimentId`, `LifecycleRequest.BaselineExperimentId`; production
   where none is named). A consumer that trains with `promote: false` and keeps the version it uses in its own registry has nothing in MLoop's
   production, so `EvidencePromotionGate` read every candidate as the first model and promoted it, a worse one too. A baseline that is named and not
