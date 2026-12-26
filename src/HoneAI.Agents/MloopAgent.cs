@@ -1,5 +1,6 @@
 using HoneAI.Agents.Mcp;
 using IronHive.Agent.Loop;
+using IronHive.Agent.Invocation;
 using Microsoft.Extensions.AI;
 
 namespace HoneAI.Agents;
@@ -29,8 +30,12 @@ public sealed class MloopAgent
 
         var tools = await toolProvider.GetToolsAsync(cancellationToken);
 
-        // Wrap the consumer's plain client so M.E.AI auto-executes tool calls within a turn.
-        var chatClient = options.ChatClient.AsBuilder().UseFunctionInvocation().Build();
+        // Tool calls run within a turn, through the engine's pipeline: a call repeated without progress ends the turn and a call with an argument missing
+        // is told so. The retry sits inside, around one model request, so a dropped request never runs a tool twice.
+        var chatClient = options.ChatClient.AsBuilder()
+            .UseToolInvocationPipeline(ToolInvocationPipeline.CreateDefault())
+            .UseTransientRetry()
+            .Build();
 
         var agentOptions = new AgentOptions
         {

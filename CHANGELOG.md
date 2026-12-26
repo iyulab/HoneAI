@@ -41,6 +41,10 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Changed
 
+- **`MloopAgent` stops a model that repeats itself and retries a dropped request.** It ran tool calls with plain function invocation; it now uses
+  IronHive.Agent's tool pipeline (0.103.0). A turn that keeps making the same call without a new result ends with `StopReason` `ToolTerminated`, a call
+  with an argument missing tells the model which, and a failed tool's message reaches it. A transient failure of a model request is sent again
+  without running a tool twice. If you poll by letting the model repeat one call, poll in your own code instead.
 - **A slice that declares its teacher is released only on the rechecks that teacher judged** (`WindowSlice.TeacherTierId`). While a middle tier settled, the
   tier in shadow below it was released on agreement with the middle tier: when the middle repeats its mistakes, a tier at 86 % agreement with the
   teacher was released against a target of 90 % in 62–99 % of simulated windows, and in none once only the teacher's count. Rechecks by another tier

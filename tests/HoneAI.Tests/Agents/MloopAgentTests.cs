@@ -42,4 +42,56 @@ public class MloopAgentTests
         Assert.NotNull(capturing.LastOptions?.Tools);
         Assert.Contains(capturing.LastOptions!.Tools!, t => t.Name == "mloop_info_stub");
     }
+
+    [Fact]
+    public async Task A_model_that_repeats_one_call_is_stopped_not_followed()
+    {
+        var runs = 0;
+        var agent = await MloopAgent.CreateAsync(
+            Opts(new ScriptedChatClient(n => new(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent($"c{n}", "status", new Dictionary<string, object?>())])))),
+            new OneTool(AIFunctionFactory.Create(() => { runs++; return "nothing new"; }, "status")));
+
+        var response = await agent.RunAsync("상태를 보여줘", TestContext.Current.CancellationToken);
+
+        Assert.Equal("ToolTerminated", response.StopReason.ToString());
+        Assert.InRange(runs, 1, 5);
+    }
+
+    [Fact]
+    public async Task A_dropped_request_is_sent_again_and_the_tool_runs_once()
+    {
+        var runs = 0;
+        var client = new ScriptedChatClient(n => n switch
+        {
+            1 => new(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("c1", "train", new Dictionary<string, object?>())])),
+            2 => throw new HttpRequestException("dropped", null, System.Net.HttpStatusCode.ServiceUnavailable),
+            _ => new(new ChatMessage(ChatRole.Assistant, "끝")),
+        });
+        var agent = await MloopAgent.CreateAsync(Opts(client), new OneTool(AIFunctionFactory.Create(() => { runs++; return "trained"; }, "train")));
+
+        var response = await agent.RunAsync("학습해줘", TestContext.Current.CancellationToken);
+
+        Assert.Equal("끝", response.Content);
+        Assert.Equal((1, 3), (runs, client.Requests));
+    }
+
+    private sealed class OneTool(AITool tool) : HoneAI.Agents.Mcp.IMloopToolProvider
+    {
+        public Task<IReadOnlyList<AITool>> GetToolsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<AITool>>([tool]);
+    }
+
+    /// <summary>Answers the n-th request (from 1) with what the script gives for it.</summary>
+    private sealed class ScriptedChatClient(Func<int, ChatResponse> script) : IChatClient
+    {
+        public int Requests { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(script(++Requests));
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
 }
