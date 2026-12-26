@@ -8,6 +8,11 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- **A release can ask that the miss limit is shown for decisions to come** (`LifecyclePolicy.ReleaseOnMissRateAhead`, off unless set; `LedgerCell.MissRateUpperAhead`).
+  The window's bound (`MissRateUpper`) is about the must-catch decisions of that window, and in shadow, where all are rechecked, it is the share seen: a tier
+  whose true miss rate is a little over the limit stays within it in many windows and was released. The new bound counts how many were seen. It asks for more
+  evidence - with no miss, 29 must-catch decisions in a window for a limit of 0.10 and 59 for 0.05 - so a slice with fewer needs a longer window
+  (`WindowSlice.WindowCloses`). Tightening is unchanged.
 - [HoneAI against a confidence threshold](docs/confidence-threshold.md): on public data HoneAI asks people more often for the same promise and keeps it in every
   slice; with the conditions, what it does not show and the code to run it again (`benchmarks/confidence-threshold`).
 - **A candidate can name the experiment it is compared with** (`PromotionCandidate.BaselineExperimentId`, `LifecycleRequest.BaselineExperimentId`; production

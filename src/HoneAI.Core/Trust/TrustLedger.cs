@@ -208,6 +208,14 @@ public static class TrustLedger
             }
         }
 
+        var seenAsMissed = Copies(misses) + failed;
+        var seenAsCaught = sentUpWindow is null ? caught : sentUpWindow.Count(r => !r.UpperFailed && r.UpperMustCatch);
+        var missRateUpperAhead = MissBoundAhead(
+            seenAsMissed, seenAsCaught,
+            settledPi: window.Count > 0 ? window.Min(r => r.Probability) : 1,
+            sentUpPi: sentUpWindow is { Count: > 0 } ? sentUpWindow.Max(r => r.Probability) : 1,
+            1 - confidence);
+
         return new LedgerCell
         {
             TierId = tierId,
@@ -225,11 +233,23 @@ public static class TrustLedger
             SentUpRechecks = sentUpWindow?.Count,
             MissRate = missRate,
             MissRateUpper = missRateUpper,
+            MissRateUpperAhead = missRateUpperAhead,
             MissesUpper = missesUpperCount,
             MissRateLower = missRateLower,
             Confidence = confidence,
             ConfidenceRankAuc = ConfidenceRankAuc(answered),
         };
+    }
+
+    // The chance q that a must-catch decision is missed. One is seen as missed at q·π(settled) and as caught at (1 − q)·π(sent up),
+    // so of those seen the missed share s has the odds of q times π(settled)/π(sent up): bound s exactly, then turn the odds back.
+    private static double? MissBoundAhead(int missed, int caught, double settledPi, double sentUpPi, double alpha)
+    {
+        if (missed + caught == 0)
+            return null;
+        var caughtShare = TeacherLedger.ClopperPearsonLower(caught, missed + caught, alpha);
+        var missedShare = 1 - caughtShare;
+        return missedShare * sentUpPi / (missedShare * sentUpPi + caughtShare * settledPi);
     }
 
     // The share of the window's must-catch decisions the tier settled, when both the settled and the sent-up ones are seen by

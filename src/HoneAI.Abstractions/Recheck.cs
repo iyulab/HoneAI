@@ -274,11 +274,25 @@ public sealed record LedgerCell
     /// that exists whether or not it was looked at — not the chance that the next decision is missed. So a window in
     /// which every settled decision was rechecked (π = 1) leaves nothing unobserved: <c>U</c> is the number of misses
     /// and failed rechecks seen, and it is 0 when there were none, however small <see cref="Caught"/> is. The bound
-    /// only widens where decisions were not rechecked (π &lt; 1). To claim a miss rate for decisions not yet made,
-    /// apply an exact binomial bound to the rechecks themselves.
+    /// only widens where decisions were not rechecked (π &lt; 1). For decisions not yet made, read
+    /// <see cref="MissRateUpperAhead"/>.
     /// </para>
     /// </summary>
     public double? MissRateUpper { get; init; }
+
+    /// <summary>
+    /// Upper bound, at the ledger's confidence, on the chance that the tier misses the next must-catch decision — where
+    /// <see cref="MissRateUpper"/> bounds the share missed in this window. It depends on how many must-catch decisions were seen:
+    /// with none of them missed and everything rechecked it is 0.10 after 29 and 0.05 after 59, while the window's own bound is 0
+    /// after one. Null when no must-catch decision was seen and no recheck failed.
+    /// <para>
+    /// An exact one-sided binomial bound on the misses among the must-catch decisions seen, every failed recheck of a settled one
+    /// counted as a miss, corrected for settled decisions being seen at the smallest π of the window and sent-up ones at the
+    /// largest. It takes the decisions as independent draws of the same kind of work: it does not cover a change in the
+    /// work, and is too narrow where must-catch decisions come in bundles that are missed together.
+    /// </para>
+    /// </summary>
+    public double? MissRateUpperAhead { get; init; }
 
     /// <summary>
     /// Upper bound on the must-catch decisions the tier settled in the window, at the ledger's confidence — the count
