@@ -228,6 +228,7 @@ public sealed class ModelLifecycle : IModelLifecycle
                     TrainedAt = run.TrainedAt,
                     TrainingSet = run.Request?.TrainingSet,
                     BaselineExperimentId = run.Request?.BaselineExperimentId,
+                    AnchorExperimentId = run.Request?.AnchorExperimentId,
                 }, cancellationToken).ConfigureAwait(false);
                 if (verdict.Decision == PromotionDecision.Wait)
                 {

@@ -540,7 +540,10 @@ and paired per row (MLoop `POST /evaluate` with `against`), and the candidate is
 interval for its loss minus production's stays within a margin you register beforehand — with, when you name the
 must-catch classes, a recall of them no lower than production's. Thin evidence refuses; production stays. If you
 keep the version in use in a registry of your own and leave MLoop's production empty, name that experiment on each
-run (`LifecycleRequest.BaselineExperimentId`): without it every candidate is a first model and is promoted. The
+run (`LifecycleRequest.BaselineExperimentId`): without it every candidate is a first model and is promoted. Each
+promoted model is the next one's baseline, so a margin allows its loss again at every promotion; name an anchor
+(`LifecycleRequest.AnchorExperimentId`), an experiment you keep fixed, and the candidate has to stay within the margin of
+that one too. Move the anchor to a candidate whose `anchor_loss_difference_upper` is under 0: it was shown better. The
 verdict lists each rule with its value, limit and outcome (`PromotionVerdict.Rules`, `LifecycleRun.PromotionRules`). A
 promotion it makes sets `LifecycleRun.ProvenNoWorse` — the new version keeps its standing in the trust lifecycle
 (`LiveSignals.VersionProvenNoWorse`) instead of starting again in shadow.

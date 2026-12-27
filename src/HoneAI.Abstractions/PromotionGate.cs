@@ -39,6 +39,14 @@ public sealed record PromotionCandidate(string RunId, string Model, string Exper
     /// </summary>
     public string? BaselineExperimentId { get; init; }
 
+    /// <summary>
+    /// A fixed experiment the candidate is held to besides the one it would replace; null: none. Each promotion becomes the next
+    /// comparison's baseline, so a loss within the margin can be allowed again at every one of them and add up; against an anchor
+    /// the margin is allowed once. Keep the name yourself, and move it only to a candidate shown better than the anchor
+    /// (<see cref="PromotionRuleNames.AnchorLossDifferenceUpper"/> under 0). Named and not there refuses. Read by <c>EvidencePromotionGate</c>.
+    /// </summary>
+    public string? AnchorExperimentId { get; init; }
+
     /// <summary>What it learned from, when the run was given it (<see cref="LifecycleRequest.TrainingSet"/>).</summary>
     public TrainingSetManifest? TrainingSet { get; init; }
 }
@@ -60,6 +68,12 @@ public static class PromotionRuleNames
 
     /// <summary>The upper end of the paired interval for candidate − baseline loss, against the registered margin.</summary>
     public const string LossDifferenceUpper = "loss_difference_upper";
+
+    /// <summary>
+    /// The same upper end against the anchor (<see cref="PromotionCandidate.AnchorExperimentId"/>), held to the same margin; reported when an
+    /// anchor is named. Under 0, the candidate is shown better than the anchor and can be the next one.
+    /// </summary>
+    public const string AnchorLossDifferenceUpper = "anchor_loss_difference_upper";
 
     /// <summary>The candidate's recall of the must-catch classes, against the baseline's less the registered margin.</summary>
     public const string MustCatchRecall = "must_catch_recall";

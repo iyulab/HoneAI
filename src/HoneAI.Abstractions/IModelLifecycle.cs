@@ -146,6 +146,9 @@ public sealed record LifecycleRequest(
 {
     /// <summary>The experiment the trained model is to be compared with at the promotion gate (<see cref="PromotionCandidate.BaselineExperimentId"/>); null: the one in MLoop's production.</summary>
     public string? BaselineExperimentId { get; init; }
+
+    /// <summary>A fixed experiment the trained model is also held to at the promotion gate (<see cref="PromotionCandidate.AnchorExperimentId"/>); null: none.</summary>
+    public string? AnchorExperimentId { get; init; }
 }
 
 /// <summary>

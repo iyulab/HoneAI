@@ -8,6 +8,11 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- **A candidate can be held to a fixed experiment besides the one it would replace** (`PromotionCandidate.AnchorExperimentId`,
+  `LifecycleRequest.AnchorExperimentId`; none unless named). `EvidencePromotionGate` compared a candidate only with the model in use, which is the last one
+  it promoted, so the loss a `Margin` allows was allowed again at every promotion. In a simulation of 50 candidates, each 0.5 points worse on average, a
+  margin of 0.05 lost 21 points of accuracy; with an anchor it lost 1.4. The verdict has one more rule, `anchor_loss_difference_upper`: under 0, the
+  candidate was shown better and can be the next anchor. An anchor that is named and not there refuses. `Margin` 0, the default, does not add up.
 - **A release can ask that the miss limit is shown for decisions to come** (`LifecyclePolicy.ReleaseOnMissRateAhead`, off unless set; `LedgerCell.MissRateUpperAhead`).
   The window's bound (`MissRateUpper`) is about the must-catch decisions of that window, and in shadow, where all are rechecked, it is the share seen: a tier
   whose true miss rate is a little over the limit stays within it in many windows and was released. The new bound counts how many were seen. It asks for more

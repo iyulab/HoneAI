@@ -169,8 +169,70 @@ public class PromotionGateTests
         Assert.Equal((PromotionDecision.Promote, "looks right", JudgeKind.Human), (verdict.Decision, verdict.Reason, verdict.DecidedBy));
     }
 
+    [Theory]
+    [InlineData(0.04, PromotionDecision.Promote)]
+    [InlineData(0.09, PromotionDecision.Refuse)]
+    public async Task Evidence_HoldsTheCandidateToTheAnchorToo_SoSmallLossesDoNotAddUp(double againstAnchor, PromotionDecision expected)
+    {
+        var (gate, mloop) = Evidence(new EvidenceCriteria { EvaluationDataPath = "eval.csv", Margin = 0.05 }, Scored("exp-4", -0.02, 0.03));
+        mloop.Against["exp-1"] = Scored("exp-4", 0.0, againstAnchor);
+
+        var verdict = await gate.JudgeAsync(Candidate with { AnchorExperimentId = " exp-1 " });
+
+        Assert.Equal(expected, verdict.Decision);
+        Assert.Equal(expected == PromotionDecision.Promote, verdict.ProvenNoWorse);
+        Assert.Equal(["production", "exp-1"], mloop.Asked.ConvertAll(a => a.Against));
+        var rule = Assert.Single(verdict.Rules!, r => r.Name == PromotionRuleNames.AnchorLossDifferenceUpper);
+        Assert.Equal((againstAnchor, 0.05), (rule.Value, rule.Limit));
+        Assert.Contains("the anchor exp-1", rule.Detail);
+        // The other rules are of the model it would replace, as without an anchor.
+        Assert.Equal(0.03, Assert.Single(verdict.Rules!, r => r.Name == PromotionRuleNames.LossDifferenceUpper).Value);
+    }
+
+    [Fact]
+    public async Task Evidence_AsksOnce_WhenProductionIsTheAnchor()
+    {
+        var (gate, mloop) = Evidence(null, Scored("exp-4", -0.04, -0.01));
+
+        var verdict = await gate.JudgeAsync(Candidate with { AnchorExperimentId = "exp-2" });
+
+        Assert.Equal(PromotionDecision.Promote, verdict.Decision);
+        Assert.Single(mloop.Asked);
+        Assert.Equal(-0.01, Assert.Single(verdict.Rules!, r => r.Name == PromotionRuleNames.AnchorLossDifferenceUpper).Value);
+    }
+
+    [Fact]
+    public async Task Evidence_WithNothingInProduction_ComparesWithTheAnchor_NotAsAFirstModel()
+    {
+        var (gate, mloop) = Evidence(null);
+        mloop.Production = null;
+        mloop.Evaluations["exp-4"] = Scored("exp-4", 0.0, 0.2);
+        mloop.Evaluations["exp-1"] = Scored("exp-1", 0.0, 0.0);
+
+        var verdict = await gate.JudgeAsync(Candidate with { AnchorExperimentId = "exp-1" });
+
+        Assert.Equal(PromotionDecision.Refuse, verdict.Decision);
+        Assert.Equal("exp-1", Assert.Single(mloop.Asked).Against);
+    }
+
+    [Theory]
+    [InlineData("exp-9", "exp-9")]
+    [InlineData("exp-4", "the candidate itself")]
+    [InlineData(" ", "empty text")]
+    public async Task Evidence_RefusesAnAnchorThatCannotBeComparedWith(string anchor, string said)
+    {
+        var (gate, _) = Evidence(null, Scored("exp-4", -0.04, 0.0));
+
+        var verdict = await gate.JudgeAsync(Candidate with { AnchorExperimentId = anchor });
+
+        Assert.Equal(PromotionDecision.Refuse, verdict.Decision);
+        Assert.Contains(said, verdict.Reason);
+    }
+
     private sealed class EvaluatingMLoop : IMLoopClient
     {
+        /// <summary>What the comparison with one experiment answers, where it is not the candidate's one answer.</summary>
+        public Dictionary<string, MLoopEvaluation> Against { get; } = new();
         public string? Production { get; set; }
         public Dictionary<string, MLoopEvaluation> Evaluations { get; } = new();
         public List<MLoopEvaluationRequest> Asked { get; } = new();
@@ -184,6 +246,8 @@ public class PromotionGateTests
             var evaluation = Evaluations[request.ExperimentId!];
             if (request.Against is null)
                 return Task.FromResult(evaluation with { Paired = null });
+            if (Against.TryGetValue(request.Against, out var compared))
+                return Task.FromResult(compared with { Against = request.Against });
             // As the server: `production` or an experiment id, and 404 for one the model does not have.
             var against = request.Against == "production" ? Production : request.Against;
             if (against is null || (against != Production && !Evaluations.ContainsKey(against)))

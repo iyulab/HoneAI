@@ -26,6 +26,9 @@ public sealed record EvidenceCriteria
     /// <summary>
     /// How much worse than the baseline the candidate may be and still be called no worse: the upper end of the paired
     /// interval for candidate − baseline loss must not exceed it. 0: no worse at all.
+    /// The candidate promoted is the baseline of the next one, so what the margin allows it allows again at every promotion: over many
+    /// candidates a margin wide against the difference between them lets the model sink by far more than the margin. Keep it under the
+    /// differences you expect, or name an anchor (<see cref="PromotionCandidate.AnchorExperimentId"/>).
     /// </summary>
     public double Margin { get; init; }
 
@@ -83,32 +86,39 @@ public sealed class EvidencePromotionGate : IPromotionGate
     public async Task<PromotionVerdict> JudgeAsync(PromotionCandidate candidate, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(candidate);
-        if (candidate.BaselineExperimentId is { } named)
-        {
-            if (string.IsNullOrWhiteSpace(named))
-                return Refused("the baseline experiment is named as an empty text; name one, or none to compare with production");
-            if (string.Equals(named.Trim(), candidate.ExperimentId, StringComparison.OrdinalIgnoreCase))
-                return Refused($"the baseline {named.Trim()} is the candidate itself");
-        }
-        else if (await _mloop.GetInfoAsync(candidate.Model, cancellationToken).ConfigureAwait(false) is null)
-            return Decided(PromotionDecision.Promote, "nothing is in production to compare with — the first model", provenNoWorse: false);
+        if ((Misnamed(candidate.BaselineExperimentId, "baseline", "to compare with production", candidate)
+            ?? Misnamed(candidate.AnchorExperimentId, "anchor", "for no anchor", candidate)) is { } misnamed)
+            return Refused(misnamed);
 
-        var against = candidate.BaselineExperimentId?.Trim() ?? "production";
-        MLoopEvaluation evaluation;
-        try
+        var anchor = candidate.AnchorExperimentId?.Trim();
+        var named = candidate.BaselineExperimentId?.Trim();
+        if (named is null && await _mloop.GetInfoAsync(candidate.Model, cancellationToken).ConfigureAwait(false) is null)
         {
-            evaluation = await _mloop.EvaluateAsync(new MLoopEvaluationRequest(
-                _criteria.EvaluationDataPath, candidate.ExperimentId, candidate.Model, _criteria.Weight, against),
-                cancellationToken).ConfigureAwait(false);
+            if (anchor is null)
+                return Decided(PromotionDecision.Promote, "nothing is in production to compare with — the first model", provenNoWorse: false);
+            // Nothing to replace, and still a model to be held to: not a first model.
+            named = anchor;
         }
-        catch (MLoopClientException ex) when (candidate.BaselineExperimentId is not null && ex.StatusCode == HttpStatusCode.NotFound)
-        {
-            // Named and not there: an answer about this candidate, not an outage and not a first model.
-            return Refused($"the candidate could not be compared with {against}: {ex.Message}");
-        }
+
+        var against = named ?? "production";
+        var (evaluation, missing) = await CompareAsync(candidate, against, isNamed: named is not null, cancellationToken).ConfigureAwait(false);
+        if (evaluation is null)
+            return Refused(missing!);
 
         // Every rule is judged, also after one failed: whoever reads a refusal sees all that was missing.
         var rules = Paired(evaluation, against);
+        if (anchor is not null)
+        {
+            var anchored = evaluation;
+            // Production is often the anchor itself; the comparison just made then answers both.
+            if (!SameExperiment(anchor, evaluation.Against ?? against))
+            {
+                (anchored, missing) = await CompareAsync(candidate, anchor, isNamed: true, cancellationToken).ConfigureAwait(false);
+                if (anchored is null)
+                    return Refused(missing!);
+            }
+            rules.Add(Within(PromotionRuleNames.AnchorLossDifferenceUpper, anchored, $"the anchor {anchor}"));
+        }
         if (_criteria.MustCatch is { Count: > 0 } mustCatch)
             rules.Add(await MustCatchAsync(evaluation, candidate, against, mustCatch, cancellationToken).ConfigureAwait(false));
 
@@ -118,31 +128,62 @@ public sealed class EvidencePromotionGate : IPromotionGate
         return Decided(failed.Count > 0 ? PromotionDecision.Refuse : PromotionDecision.Promote, reason, provenNoWorse: failed.Count == 0) with { Rules = rules };
     }
 
+    private static bool SameExperiment(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static string? Misnamed(string? named, string role, string orNone, PromotionCandidate candidate) => named switch
+    {
+        null => null,
+        _ when string.IsNullOrWhiteSpace(named) => $"the {role} experiment is named as an empty text; name one, or none {orNone}",
+        _ when SameExperiment(named.Trim(), candidate.ExperimentId) => $"the {role} {named.Trim()} is the candidate itself",
+        _ => null,
+    };
+
+    /// <summary>The candidate scored against one model on the held-out labels, or why there is none to score against.</summary>
+    private async Task<(MLoopEvaluation? Evaluation, string? Missing)> CompareAsync(
+        PromotionCandidate candidate, string against, bool isNamed, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _mloop.EvaluateAsync(new MLoopEvaluationRequest(
+                _criteria.EvaluationDataPath, candidate.ExperimentId, candidate.Model, _criteria.Weight, against),
+                cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (MLoopClientException ex) when (isNamed && ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // Named and not there: an answer about this candidate, not an outage and not a first model.
+            return (null, $"the candidate could not be compared with {against}: {ex.Message}");
+        }
+    }
+
     private List<PromotionRule> Paired(MLoopEvaluation evaluation, string against)
     {
+        var difference = Within(PromotionRuleNames.LossDifferenceUpper, evaluation, against);
         if (evaluation.Paired is not { } paired)
-        {
-            var why = $"the candidate and {against} could not be compared row by row: {evaluation.NotPaired ?? "no comparison"}";
-            return
-            [
-                new(PromotionRuleNames.Rows, null, _criteria.MinimumRows, AtLeast: true, Passed: false, why),
-                new(PromotionRuleNames.LossDifferenceUpper, null, _criteria.Margin, AtLeast: false, Passed: false, why),
-            ];
-        }
+            return [new(PromotionRuleNames.Rows, null, _criteria.MinimumRows, AtLeast: true, Passed: false, difference.Detail), difference];
 
         var enough = paired.Rows >= _criteria.MinimumRows;
-        // Asked as "within", so an interval without an upper end (NaN) is not within.
-        var within = paired.High <= _criteria.Margin;
-        var interval = $"{paired.Measure} candidate − {against} {F(paired.Difference)} [{F(paired.Low)}, {F(paired.High)}] on {paired.Rows} rows";
         return
         [
             new(PromotionRuleNames.Rows, paired.Rows, _criteria.MinimumRows, AtLeast: true, enough,
                 enough ? $"{paired.Rows} held-out rows" : $"{paired.Rows} held-out rows, under the {_criteria.MinimumRows} the comparison needs"),
-            new(PromotionRuleNames.LossDifferenceUpper, double.IsFinite(paired.High) ? paired.High : null, _criteria.Margin, AtLeast: false, within,
-                within
-                    ? $"shown no worse: {interval}, within the margin {F(_criteria.Margin)}"
-                    : $"not shown no worse: {interval}, upper end over the margin {F(_criteria.Margin)}"),
+            difference,
         ];
+    }
+
+    /// <summary>The upper end of the paired interval against one model, held to the margin.</summary>
+    private PromotionRule Within(string rule, MLoopEvaluation evaluation, string against)
+    {
+        if (evaluation.Paired is not { } paired)
+            return new(rule, null, _criteria.Margin, AtLeast: false, Passed: false,
+                $"the candidate and {against} could not be compared row by row: {evaluation.NotPaired ?? "no comparison"}");
+
+        // Asked as "within", so an interval without an upper end (NaN) is not within.
+        var within = paired.High <= _criteria.Margin;
+        var interval = $"{paired.Measure} candidate − {against} {F(paired.Difference)} [{F(paired.Low)}, {F(paired.High)}] on {paired.Rows} rows";
+        return new(rule, double.IsFinite(paired.High) ? paired.High : null, _criteria.Margin, AtLeast: false, within,
+            within
+                ? $"shown no worse: {interval}, within the margin {F(_criteria.Margin)}"
+                : $"not shown no worse: {interval}, upper end over the margin {F(_criteria.Margin)}");
     }
 
     private async Task<PromotionRule> MustCatchAsync(
