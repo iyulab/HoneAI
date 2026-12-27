@@ -4,7 +4,7 @@ All notable changes to HoneAI are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and versions use semantic versioning
 (0.x while the boundary stabilizes).
 
-## [Unreleased]
+## [0.27.0] - 2026-12-28
 
 ### Added
 
