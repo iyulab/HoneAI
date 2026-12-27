@@ -100,7 +100,7 @@ public sealed record StandingChange(TrustState From, TrustState To, string Reaso
 
 /// <summary>Live signals that the world a tier was measured in has moved.</summary>
 /// <param name="TierVersion">The tier's current version.</param>
-/// <param name="Drifted">Its inputs or answers have moved (a PSI, a CUSUM, a falling recent window).</param>
+/// <param name="Drifted">Its inputs or answers have moved (a PSI, a CUSUM, a falling recent window). Moves a stable tier to active; an active one stays, as it is rechecked already.</param>
 /// <param name="VersionProvenNoWorse">
 /// A new version was shown no worse than the one it replaces, on the same weighted evaluation set
 /// (for an ML tier, MLoop's paired comparison <c>evaluate --against</c>). It then starts active

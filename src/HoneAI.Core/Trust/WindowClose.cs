@@ -62,6 +62,11 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     public bool SentUpSampled { get; init; }
 
     /// <summary>The tier's inputs or answers have moved (<see cref="StalenessWatch.Drifted"/> on the consumer's drift reading).</summary>
+    /// <remarks>
+    /// It takes a <see cref="TrustState.Stable"/> slice back to <see cref="TrustState.Active"/>, and no work away from an active one, which is
+    /// rechecked at the active rate already: that one goes back to shadow when the rechecks show it. Judging them between closes
+    /// (<see cref="WindowClose.Tighten"/>) shows it sooner.
+    /// </remarks>
     public bool Drifted { get; init; }
 
     /// <summary>A new tier version was shown no worse than the one it replaces (<see cref="LiveSignals.VersionProvenNoWorse"/>).</summary>
