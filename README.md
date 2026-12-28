@@ -524,6 +524,12 @@ answer settles it (a job reported `failed`, a refusal, a 4xx). The sample export
 are not repeated (a lost answer may mean the job exists). If you implement `IMLoopClient` yourself, its XML
 documentation lists the exception types that count as «no answer»; anything else ends the run.
 
+How long a training takes is MLoop's to decide, not the orchestrator's: leave `TrainingRequest.TimeLimitSeconds` empty and
+MLoop uses the project's own setting or estimates a budget from the data. One call waits for the job for `maxPolls` ×
+`pollDelay` (150 × 2 seconds, five minutes, unless you say otherwise). A training that takes longer is not a failure: the
+call returns the run as `running`, the job keeps training, and `ResumeAsync` goes on waiting for the same job. So call
+`ResumeAsync` on a schedule until the run leaves `running`, or raise `maxPolls` where the process may stay.
+
 ```csharp
 var reviews = new JsonlReviewStore("reviews.jsonl");
 var lifecycle = new ModelLifecycle(mloop, reviews, new JsonlLifecycleStore("runs.jsonl"));
