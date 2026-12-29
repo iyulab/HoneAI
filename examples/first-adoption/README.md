@@ -5,7 +5,7 @@ program puts the model below the judge. The judge answers everything at first, a
 the background. Where the model has shown that it keeps your promise, on one production line and not on another, you let it decide, and the
 judge is asked less. When the model gets worse or is replaced, it loses the right without anybody doing anything.
 
-It is a small console program to copy and change, on the package `HoneAI.Core`. Two files hold what is yours: **`settings.json`** (your
+It is a small console program to copy and change, on the package `HoneAI.Core` (0.28.0 or later). Two files hold what is yours: **`settings.json`** (your
 data, your judge, your promise) and **`Judges.cs`** (a judge written in C#).
 
 ## 1. Stand it up
@@ -152,8 +152,11 @@ Each takes `--json`, and so do the other commands. The record is four files in `
 | `known.jsonl` | every known item the judge was asked, and whether it found it |
 | `taught.jsonl` | the decisions whose labels MLoop has |
 
-In a close, *checked* counts the model's answers that the judge answered too. *Agreement* is their weighted share that agreed: weight 1, or 1/p for a second
-look drawn with probability p. *Missed* is what must be caught and the model called harmless; *sent up* is what it caught.
+In a close, *checked* counts the answers the model may settle (`normal`) that the judge gave an answer to as well. *Agreement* is the weighted share of those that
+agreed: weight 1, or 1/p for a second look drawn with probability p. *Missed* is what the judge says must be caught and the model called `normal`; *sent up* is what
+the model called `defect` and the judge as well. A `defect` the judge does not confirm costs a question and is in none of them.
+
+A second look can find a defect in a part the model already let through. The answer given stays in the record; `decide` and `report <week>` name such parts, for you to act on.
 
 ## 6. When something is down
 
@@ -162,9 +165,10 @@ look drawn with probability p. *Missed* is what must be caught and the model cal
 | the server is down, refuses the token or has reached its limit | the judge answers; `decide` says how many decisions that were and why, and `report` counts them apart from those the model was not allowed to settle |
 | the judge has no answer | the model still settles what it has earned; the rest is refused, with the reason, and `decide` ends with exit code 1. Run the same line again later: only those are asked |
 | both | everything is refused, with both reasons |
+| the judge has no answer to the known items of a close | the week is not closed, and the message says why and how long the policy lasts. Run the same line again |
 | a close is stopped, by a kill or a power cut | nothing was closed. Run the same line again; nothing is counted twice |
 | a second close starts while one runs, or the week is closed already | it says so, changes nothing, and ends with 0 |
-| a line of a file was cut short | it is skipped, and what it carried did not happen: decide or close again |
+| a line of a file was cut short | every command names it and skips it, and what it carried did not happen: decide or close again |
 
 A command that fails ends with exit code 1 and one sentence that names the cause.
 

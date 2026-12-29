@@ -71,6 +71,15 @@ catch (Exception unforeseen) when (unforeseen is IOException or UnauthorizedAcce
     return 1;
 }
 
+// What was cut short is skipped everywhere; whoever reads the record is told once a command.
+static Record Opened(Settings settings)
+{
+    var record = new Record(settings.Record);
+    foreach (var cut in record.CutLines().GroupBy(c => c.File))
+        Console.Error.WriteLine($"{cut.Key}: line {string.Join(", ", cut.Select(c => c.Line))} was cut short and is skipped; what it carried did not happen. Decide or close again what is missing.");
+    return record;
+}
+
 DateTimeOffset Moment(bool toItsEnd) => asOf is null ? DateTimeOffset.UtcNow : Dates.Parse(asOf, toItsEnd);
 void Json(object value) => Console.WriteLine(JsonSerializer.Serialize(value, asJson));
 static string Percent(double? share) => share is { } s ? s.ToString("P1", CultureInfo.InvariantCulture).Replace(" ", "") : "-";
@@ -79,7 +88,7 @@ static string Time(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:
 async Task<int> Decide(string path)
 {
     var settings = Settings.Load();
-    var record = new Record(settings.Record);
+    var record = Opened(settings);
     var items = Table.Items(path, settings);
     using var alone = record.Alone("decide") ?? throw new LoopException("Another `loop decide` is running on this record. Nothing was decided; run this line again when it is done.");
     var at = Moment(toItsEnd: false);
@@ -91,7 +100,7 @@ async Task<int> Decide(string path)
     var open = items.Where(i => !had.TryGetValue(i.Id, out var before) || before.Refused is not null).ToList();
     using var loop = new Loop(settings, record);
     var made = new List<Decision>();
-    await foreach (var decision in loop.DecideAsync(open, at))
+    await foreach (var decision in loop.DecideAsync(open, asOf is null ? null : at))
     {
         made.Add(decision);
         if (json)
@@ -103,15 +112,18 @@ async Task<int> Decide(string path)
     }
     var gone = made.Where(d => d.Path[0].Outcome == StepOutcome.Abstained).GroupBy(d => d.Path[0].Detail ?? "no reason given").ToDictionary(g => g.Key, g => g.Count());
     var refused = made.Where(d => d.Refused is not null).ToList();
+    var letThrough = made.Where(d => ByModel(d) && d.SecondLook?.Answer is { } seen && settings.MustCatch.Contains(seen)).Select(d => d.Id).ToList();
     if (json)
     {
-        Json(new { decided = made.Count - refused.Count, byModel = made.Count(ByModel), byJudge = made.Count(d => d.Provenance?.TierId == Loop.Judge), refused = refused.Count, alreadyDecided = items.Count - open.Count, modelUnavailable = gone, decisions = made });
+        Json(new { decided = made.Count - refused.Count, byModel = made.Count(ByModel), byJudge = made.Count(d => d.Provenance?.TierId == Loop.Judge), refused = refused.Count, alreadyDecided = items.Count - open.Count, modelUnavailable = gone, letThrough, decisions = made });
         return refused.Count > 0 ? 1 : 0;
     }
     Console.WriteLine();
     Console.WriteLine($"{made.Count - refused.Count} decided: {made.Count(ByModel)} by the model, {made.Count(d => d.Provenance?.TierId == Loop.Judge)} by the judge.{(items.Count > open.Count ? $" {items.Count - open.Count} had an answer already and were left alone." : "")}");
     foreach (var (why, count) in gone)
         Console.WriteLine($"The model gave no answer to {count}, which went to the judge: {Ended(why)}");
+    if (letThrough.Count > 0)
+        Console.WriteLine($"SECOND LOOK: the judge says {string.Join(" or ", settings.MustCatch)} of {letThrough.Count} the model let through: {string.Join(", ", letThrough)}.");
     if (refused.Count == 0)
         return 0;
     Console.Error.WriteLine($"{refused.Count} REFUSED: nobody who may settle them had an answer.");
@@ -143,7 +155,7 @@ static string OneLine(Decision d)
 async Task<int> Close()
 {
     var settings = Settings.Load();
-    var record = new Record(settings.Record);
+    var record = Opened(settings);
     var now = Moment(toItsEnd: true);
     using var alone = record.Alone("close");
     if (alone is null)
@@ -159,7 +171,7 @@ async Task<int> Close()
         return 0;
     }
     using var loop = new Loop(settings, record);
-    await loop.CloseAsync(now);
+    await loop.CloseAsync(asOf is null ? null : now);
     var report = await Report.ReadAsync(record);
     var week = report.Weeks().Last(w => w.Closed is not null);
     if (json)
@@ -186,6 +198,8 @@ void Print(WeekReport week)
         foreach (var (why, count) in up.Reasons)
             Console.WriteLine($"             {count}: {why}");
         Console.WriteLine($"           judge asked {line.JudgeAnswers + line.SecondLooks + line.KnownAsked} times ({line.JudgeAnswers} answers, {line.SecondLooks} second looks, {line.KnownAsked} known items): {(line.Saved >= 0 ? $"{line.Saved} saved" : $"{-line.Saved} more than without the model")}");
+        if (line.LetThrough.Count > 0)
+            Console.WriteLine($"           a second look says these had to be caught, and the model let them through: {string.Join(", ", line.LetThrough)}");
         if (line.Found is not { } found)
             continue;
         Console.WriteLine($"           {found.Version}: {found.Checked} answers checked, {Percent(found.Agreement)} agree; of what must be caught it sent up {found.Caught} and missed {found.MissesSeen} seen ({found.MissesEstimated:0.#} estimated, {Percent(found.MissRate)}; at most {Percent(found.MissRateAtMost)} to come)");
@@ -198,12 +212,13 @@ static string Standing(Found f) => f.Waits ? $"READY: {f.Reason}"
     : f.To > f.From ? $"RELEASED automatically: {f.Reason}"
     : f.To < f.From ? $"THE RIGHT IS LOST: {f.Reason}"
     : f.To == TrustState.Shadow ? $"stays with the judge: {f.Reason}"
+    : f.Checked == 0 ? "the model keeps the line, and none of its answers was checked this week: is the judge there?"
     : "the model keeps the line: nothing shown against it";
 
 async Task<int> Say(string line, bool yes)
 {
     var settings = Settings.Load();
-    var record = new Record(settings.Record);
+    var record = Opened(settings);
     using var alone = record.Alone("close") ?? throw new LoopException("A `loop close` is running on this record. Nothing was changed; run this line again when it is done.");
     using var loop = new Loop(settings, record);
     by ??= Environment.UserName;
@@ -219,7 +234,7 @@ async Task<int> Say(string line, bool yes)
 async Task<int> Teach()
 {
     var settings = Settings.Load();
-    var record = new Record(settings.Record);
+    var record = Opened(settings);
     using var alone = record.Alone("teach") ?? throw new LoopException("Another `loop teach` is running on this record. This one sent nothing.");
     using var loop = new Loop(settings, record);
     var (sent, notFound) = await loop.TeachAsync();
@@ -230,7 +245,7 @@ async Task<int> Teach()
 
 async Task<int> ShowReport()
 {
-    var report = await Report.ReadAsync(new Record(Settings.Load().Record));
+    var report = await Report.ReadAsync(Opened(Settings.Load()));
     var weeks = report.Weeks();
     if (weeks.Count == 0)
         throw new LoopException("Nothing is recorded yet. Start with `loop decide <table>`.");
@@ -267,7 +282,7 @@ async Task<int> ShowReport()
 
 async Task<int> ShowDecision(string id)
 {
-    var report = await Report.ReadAsync(new Record(Settings.Load().Record));
+    var report = await Report.ReadAsync(Opened(Settings.Load()));
     if (report.Decision(id) is not { } d)
         throw new LoopException($"No decision {id} is recorded.");
     var p = d.Provenance;
@@ -287,7 +302,7 @@ async Task<int> ShowDecision(string id)
 
 async Task<int> ShowLine(string line)
 {
-    var report = await Report.ReadAsync(new Record(Settings.Load().Record));
+    var report = await Report.ReadAsync(Opened(Settings.Load()));
     var now = report.Lines().FirstOrDefault(l => l.Line == line) ?? throw new LoopException($"No decision of a line {line} is recorded.");
     var changes = report.Changes(line);
     if (json)
@@ -300,7 +315,7 @@ async Task<int> ShowLine(string line)
     {
         var what = c.What switch
         {
-            "started" => "in shadow", "put-forward" => "ready, waits for a person", "approved" => $"approved by {c.By}, in force from {c.InForceFrom}", "declined" => $"declined by {c.By}",
+            "started" => "in shadow", "put-forward" => "ready, waits for a person", "approved" => $"approved by {c.By}, in force from {(c.InForceFrom == "the next close" ? c.InForceFrom : $"the close of {c.InForceFrom}")}", "declined" => $"declined by {c.By}",
             "released" => "RELEASED automatically", "lost" => "RIGHT LOST", _ => "another version, in shadow",
         };
         Console.WriteLine($"{Dates.Day(c.At),-19}  {what}   {c.Version}");

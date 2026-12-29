@@ -56,25 +56,41 @@ public sealed class Loop : IDisposable
     /// <summary>The judge teaches the model only while it finds the defects that are known.</summary>
     public static readonly TeacherPolicy JudgeRule = new() { MinimumRecall = 0.8, Margin = 0.05 };
 
-    /// <summary>Decides the items that have no answer yet, one by one, and gives each as soon as it is in the record.</summary>
-    public async IAsyncEnumerable<Decision> DecideAsync(IReadOnlyList<Item> items, DateTimeOffset from)
+    /// <summary>
+    /// Decides the items that have no answer yet, one by one, and gives each as soon as it is in the record. With <paramref name="asOf"/> they are dated on
+    /// that day, a millisecond apart and after what was decided on it before; without it, when they are decided.
+    /// </summary>
+    public async IAsyncEnumerable<Decision> DecideAsync(IReadOnlyList<Item> items, DateTimeOffset? asOf)
     {
-        var at = from;
+        var last = _record.Decisions().Values.Where(d => asOf is null || d.At.Date == asOf.Value.Date).Select(d => d.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        var at = Next();
         var policy = await _record.Policy.LoadAsync();
         var stamp = Stamp();
         var router = new TieredRouter<Item, string>([_model, _judge], _settlement, SliceKey.From<Item>("line", item => item.Line), item => item.Id,
             () => policy.InForce, new TieredRouterOptions { Clock = () => at, SettleUnverified = false });
         foreach (var item in items)
         {
-            // A close that ran in the meantime is followed from the next decision on.
-            if (Stamp() is var now && now != stamp)
-                (stamp, policy) = (now, await _record.Policy.LoadAsync());
-            var decision = await DecideAsync(router, item, at);
-            _record.Add(decision);
+            Decision decision;
+            using (await _record.TurnAsync())
+            {
+                // A close that ran in the meantime is followed from the next decision on.
+                if (Stamp() is var now && now != stamp)
+                    (stamp, policy) = (now, await _record.Policy.LoadAsync());
+                at = Next();
+                if (policy.ClosedAt is { } closed && at < closed)
+                    throw new LoopException($"The week was closed up to {Dates.Day(closed)} while this ran. What was decided before stands; run the same line again with a later --as-of for the rest.");
+                decision = await DecideAsync(router, item, at);
+                _record.Add(decision);
+                last = at;
+            }
             yield return decision;
-            at = at.AddMilliseconds(1);
         }
 
+        DateTimeOffset Next()
+        {
+            var time = asOf ?? DateTimeOffset.UtcNow;
+            return time > last ? time : last.AddMilliseconds(1);
+        }
         long Stamp() => File.Exists(_record.PolicyFile) ? new FileInfo(_record.PolicyFile).Length : 0;
     }
 
@@ -122,15 +138,20 @@ public sealed class Loop : IDisposable
         };
     }
 
-    /// <summary>Closes the time up to <paramref name="now"/>. Everything it finds is kept in one line, so a close that was stopped has closed nothing.</summary>
-    public async Task<WindowCloseResult> CloseAsync(DateTimeOffset now)
+    /// <summary>
+    /// Closes the time up to <paramref name="asOf"/>, or up to now. Everything it finds is kept in one line, so a close that was stopped has closed nothing.
+    /// </summary>
+    public async Task<WindowCloseResult> CloseAsync(DateTimeOffset? asOf)
     {
-        var decisions = _record.Decisions().Values.Where(d => d.At < now).ToList();
         var state = await _record.Policy.LoadAsync();
-        var from = state.ClosedAt ?? decisions.Select(d => (DateTimeOffset?)d.At).Min()
+        var from = state.ClosedAt ?? _record.Decisions().Values.Where(d => asOf is null || d.At < asOf).Select(d => (DateTimeOffset?)d.At).Min()
             ?? throw new LoopException("There is nothing to close: no decision was made yet. Start with `loop decide <table>`.");
-        await AskKnownAsync(from, now);
+        await AskKnownAsync(from, asOf);
 
+        // The judge may take its time over the known items, and decisions go on meanwhile. From here on they wait, for well under a second.
+        using var turn = await _record.TurnAsync();
+        var now = asOf ?? DateTimeOffset.UtcNow;
+        var decisions = _record.Decisions().Values.Where(d => d.At < now).ToList();
         var rechecks = new InMemoryRecheckStore();
         var sentUp = new InMemorySentUpRecheckStore();
         foreach (var decision in decisions)
@@ -158,7 +179,7 @@ public sealed class Loop : IDisposable
     }
 
     /// <summary>Asks the judge the week's known items. Those an earlier try of this close asked are not asked again.</summary>
-    private async Task AskKnownAsync(DateTimeOffset from, DateTimeOffset now)
+    private async Task AskKnownAsync(DateTimeOffset from, DateTimeOffset? asOf)
     {
         if (_settings.Known is not { Length: > 0 } path || _settings.KnownPerWeek == 0)
             return;
@@ -166,32 +187,48 @@ public sealed class Loop : IDisposable
         if (known.Count == 0)
             throw new LoopException($"{path} holds no item whose \"{_settings.Result}\" is {string.Join(" or ", _settings.MustCatch)}: the judge is measured on finding those.");
         var asked = new HashSet<string>();
-        await foreach (var plant in _record.Known.ReadAsync(Judge, from, now))
+        await foreach (var plant in _record.Known.ReadAsync(Judge, from, DateTimeOffset.MaxValue))
             asked.Add(plant.PlantId);
         var closes = 0;
         await foreach (var kept in _record.Policy.HistoryAsync())
             closes += kept.Decided is null ? 1 : 0;
-        var failedInARow = 0;
-        for (var i = 0; i < Math.Min(_settings.KnownPerWeek, known.Count) && failedInARow < 3; i++)
+        // An item the judge has no answer to counts as not found, but not when the judge is away: that says nothing about its eye, and the week stays open.
+        var without = new List<PlantRecord>();
+        for (var i = 0; i < Math.Min(_settings.KnownPerWeek, known.Count); i++)
         {
             var item = known[(closes * _settings.KnownPerWeek + i) % known.Count];
             var id = $"{item.Id}@{closes + 1}";
             if (asked.Contains(id))
                 continue;
             var verdict = await _judge.JudgeAsync(item, new JudgeContext { DecisionId = item.Id, SliceKey = item.Line });
-            failedInARow = verdict.Answered ? 0 : failedInARow + 1;
-            await _record.Known.AppendAsync(new PlantRecord
+            var answer = new PlantRecord
             {
                 PlantId = id,
                 TierId = Judge,
                 TierVersion = _judge.Tier.Version,
                 SliceKey = item.Line,
-                JudgedAt = now.AddTicks(-1),
+                JudgedAt = asOf?.AddTicks(-1) ?? DateTimeOffset.UtcNow,
                 TruthMustCatch = true,
                 Outcome = !verdict.Answered ? PlantOutcome.Failed : verdict.Value == item.Result ? PlantOutcome.Correct : PlantOutcome.Wrong,
                 AnsweredMustCatch = verdict.Answered && _settlement.MustCatch(verdict.Value!),
-            });
+            };
+            if (verdict.Answered)
+            {
+                foreach (var one in without)
+                    await _record.Known.AppendAsync(one);
+                without.Clear();
+                await _record.Known.AppendAsync(answer);
+                continue;
+            }
+            without.Add(answer);
+            if (without.Count == 3)
+            {
+                var until = (await _record.Policy.LoadAsync()).InForce is { } policy ? $" The policy in force ends on {Dates.Day(policy.HardExpiresAt)}; after that the model decides nothing." : "";
+                throw new LoopException($"The week was NOT closed: the judge gave no answer to three known items in a row ({verdict.Rationale}). Put that right and run the same line again.{until}");
+            }
         }
+        foreach (var one in without)
+            await _record.Known.AppendAsync(one);
     }
 
     /// <summary>A person says yes or no to the release that waits on a line.</summary>

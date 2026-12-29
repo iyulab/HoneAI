@@ -20,6 +20,9 @@ public sealed record LineWeek
     public required int SecondLooks { get; init; }
     public required int KnownAsked { get; init; }
 
+    /// <summary>What the model let through and a second look then said must be caught. The answer given stands in the record; these are yours to act on.</summary>
+    public required IReadOnlyList<string> LetThrough { get; init; }
+
     /// <summary>Decisions less everything the judge was asked; below 0 while the model earns the line.</summary>
     public int Saved => Decisions - JudgeAnswers - SecondLooks - KnownAsked;
 
@@ -37,8 +40,8 @@ public sealed record WentUp(int NotEarned, int OtherVersion, int MustCatch, int 
 
 /// <summary>The numbers a close rests on. A second look drawn with probability p counts 1/p; everything else counts 1.</summary>
 /// <param name="Version">The version of the model that was judged; only its answers count.</param>
-/// <param name="Checked">Answers of the model that the judge answered as well.</param>
-/// <param name="Agreement">The weighted share that agreed, and its 95% interval.</param>
+/// <param name="Checked">Answers of the model that it may settle (`mayDecide`) and the judge gave an answer to as well.</param>
+/// <param name="Agreement">The weighted share of those that agreed, and its 95% interval.</param>
 /// <param name="Caught">Must-catch items the model sent up.</param>
 /// <param name="MissesSeen">Must-catch items the model called harmless, as the judge saw them, and <paramref name="MissesEstimated"/> weighted.</param>
 /// <param name="MissRate">MissesEstimated / (MissesEstimated + Caught).</param>
@@ -61,7 +64,7 @@ public sealed record JudgeFound(int Known, int Found, bool? Qualified);
 /// <param name="What">put-forward · approved · declined · released · lost · new-version · started.</param>
 /// <param name="By">Who or what decided it: a name, "automatic", or "the rules".</param>
 /// <param name="Version">The version of the model it is about.</param>
-/// <param name="InForceFrom">From when decisions follow it, when that is later.</param>
+/// <param name="InForceFrom">The day of the close that put an approval in force, or "the next close" when none did yet.</param>
 public sealed record Change(DateTimeOffset At, string What, string By, string Version, TrustState From, TrustState To, string Reason, Found? Numbers, string? InForceFrom = null);
 
 /// <summary>How a line stands now.</summary>
@@ -142,6 +145,7 @@ public sealed class Report
             JudgeAnswers = decisions.Count(d => d.Path.Any(s => s.TierId == Loop.Judge)),
             SecondLooks = decisions.Count(d => d.SecondLook is not null),
             KnownAsked = known,
+            LetThrough = decisions.Where(d => d.Provenance?.TierId == Loop.Model && d.Checked.Any(r => r.UpperMustCatch && r.Outcome != RecheckOutcome.UpperFailed)).Select(d => d.Id).ToList(),
             Found = close is null ? null : FoundBy(close, decisions),
         };
     }
@@ -163,6 +167,7 @@ public sealed class Report
         var weeks = Weeks().Where(w => w.Closed is not null).ToDictionary(w => w.To);
         SliceStanding? before = null;
         SliceOutcome? judged = null;
+        var approved = -1;   // the approval whose policy no close has issued yet
         foreach (var kept in _history)
         {
             if (kept.Decided is { } word)
@@ -173,13 +178,18 @@ public sealed class Report
                     changes.Add(new Change(word.At ?? kept.ClosedAt!.Value, word.Approved ? "approved" : "declined", word.By ?? "somebody", next.TierVersion, judged.Step.From,
                         word.Approved ? judged.Step.To : judged.Step.From, judged.Step.Reason, Numbers(kept), word.Approved ? "the next close" : null));
                     if (word.Approved)
-                        before = next;
+                        (before, approved) = (next, changes.Count - 1);
                 }
                 continue;
             }
             if (kept.LastClose.FirstOrDefault(o => o.SliceKey == line) is not { } close)
                 continue;
             judged = close;
+            if (approved >= 0)
+            {
+                changes[approved] = changes[approved] with { InForceFrom = Dates.Day(kept.ClosedAt!.Value) };
+                approved = -1;
+            }
             var (step, now) = (close.Step, close.Committed);
             string? what = before is null ? "started"
                 : step.AwaitsApproval ? (kept.Calls.TryGetValue(WindowCloseState.Key(Loop.Model, line), out var call) && call.Declined ? null : "put-forward")
@@ -200,11 +210,12 @@ public sealed class Report
     /// <summary>How every line stands at <paramref name="at"/>, or after the last thing recorded.</summary>
     public IReadOnlyList<LineNow> Lines(DateTimeOffset? at = null)
     {
+        // What was recorded last is what answers now, whatever day it was dated on.
         var last = _decisions.Values.Select(d => d.At).Append(Now.ClosedAt ?? DateTimeOffset.MinValue).Max();
         var expired = Now.InForce is { } policy && policy.IsHardExpired(at ?? last);
         return _decisions.Values.Select(d => d.Line).Distinct().Order(StringComparer.Ordinal).Select(line =>
         {
-            var answers = _decisions.Values.Where(d => d.Line == line && d.Path[0].Outcome != StepOutcome.Abstained).MaxBy(d => d.At)?.Path[0].Version;
+            var answers = _decisions.Values.Where(d => d.Line == line && d.Path[0].Outcome != StepOutcome.Abstained).LastOrDefault()?.Path[0].Version;
             var kept = Now.Standings.GetValueOrDefault(WindowCloseState.Key(Loop.Model, line));
             var entry = Now.InForce?.Entries.FirstOrDefault(e => e.SliceKey == line);
             var waits = Now.Waiting().Any(o => o.SliceKey == line);
@@ -213,12 +224,14 @@ public sealed class Report
                     "no week was closed yet");
             var other = answers is not null && entry.TierVersion is not null && answers != entry.TierVersion;
             var decides = entry.State != TrustState.Shadow && !expired && !other ? Loop.Model : Loop.Judge;
-            var change = Changes(line).LastOrDefault(c => c.What is "approved" or "released" or "lost" or "new-version" or "started");
+            var changes = Changes(line);
+            var change = changes.LastOrDefault(c => c.What is "approved" or "released" or "lost" or "new-version" or "started");
             var why = decides == Loop.Model ? "it earned the line"
                 : expired ? $"the policy ended on {Dates.Day(Now.InForce!.HardExpiresAt)}: close the week"
                 : other ? $"{answers} answers now, and {(entry.State != TrustState.Shadow ? $"{entry.TierVersion} earned the line" : $"the last close judged {entry.TierVersion}")}: the new one has to earn it"
                 : waits ? $"a release waits: `loop approve {line}`"
                 : kept.State != TrustState.Shadow ? "approved; the model settles from the next close on"
+                : changes.LastOrDefault() is { What: "declined" } no ? $"{no.By} declined the release"
                 : Now.LastClose.FirstOrDefault(o => o.SliceKey == line)?.Step.Reason ?? "";
             return new LineNow(line, decides, kept.State, kept.TierVersion, answers, decides == Loop.Model ? DecidesSince(line) : kept.Since, change?.By ?? "the rules", waits, why);
         }).ToList();

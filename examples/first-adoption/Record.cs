@@ -101,11 +101,60 @@ public sealed class Record(string folder)
         }
     }
 
+    /// <summary>
+    /// Waits for the turn that a decision and the counting of a close take one after the other, so that no decision is dated into a week while
+    /// it is being closed and then counted in none. Who waits longest is next: the turn is asked for in a queue of one.
+    /// </summary>
+    public async Task<IDisposable> TurnAsync()
+    {
+        using var next = await WaitAsync("queue");
+        return await WaitAsync("turn");
+
+        async Task<IDisposable> WaitAsync(string what)
+        {
+            IDisposable? mine;
+            while ((mine = Alone(what)) is null)
+                await Task.Delay(5);
+            return mine;
+        }
+    }
+
+    /// <summary>The lines of the files that cannot be read, because a stop of the machine cut them short. They are skipped, and somebody should know.</summary>
+    public IEnumerable<(string File, int Line)> CutLines()
+    {
+        foreach (var path in new[] { DecisionsFile, Path.Combine(folder, "known.jsonl"), PolicyFile, TaughtFile }.Where(File.Exists))
+        {
+            var number = 0;
+            using var reader = Open(path);
+            while (reader.ReadLine() is { } line)
+            {
+                number++;
+                if (line.Length > 0 && !IsWhole(line))
+                    yield return (path, number);
+            }
+        }
+
+        static bool IsWhole(string line)
+        {
+            try
+            {
+                using var _ = JsonDocument.Parse(line);
+                return true;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private static StreamReader Open(string path) => new(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8);
+
     private static IEnumerable<T> Read<T>(string path)
     {
         if (!File.Exists(path))
             yield break;
-        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8);
+        using var reader = Open(path);
         while (reader.ReadLine() is { } line)
         {
             T? value;
