@@ -14,6 +14,8 @@ earned the right to answer, everything else goes up, and **every answer says whi
 tier gave it and why**. It is aimed at classification and value-prediction workloads
 such as quality inspection, log triage and predictive maintenance.
 
+Background article: [Predictions that say who answered and why](https://research.iyulab.com/en/technology/honeai/) ([한국어](https://research.iyulab.com/technology/honeai/))
+
 It is built on four ideas:
 
 1. **Tiers, cheapest first, trusted per slice** — a decision climbs a ladder of
@@ -123,7 +125,8 @@ These settings matter on the first day:
 - **Work with nothing that must be caught.** Picking one of hundreds of codes may have no must-catch value at all. Say so with
   `TrustTargets.NothingMustBeCaught`: the release then asks for no miss rate, and the snapshot and the reason of a release record that it did
   not. It is never inferred from an empty list, and it ends when a must-catch decision turns up: the tier goes back to shadow. A
-  teacher qualifies by its recall of must-catch plants, which such work has none of, so name no `TeacherTierId`.
+  teacher qualifies by its recall of must-catch plants, which such work has none of, so the close does not ask for it. On a ladder of three
+  tiers or more, name the `TeacherTierId` all the same: a tier is then released only on what that teacher judged.
 - **A slice that rarely sees one.** There is no miss rate to bound where none was caught, and nothing is released until
   `TrustTargets.HiddenMustCatchLimit` says how many hidden must-catch decisions a window may hold. Rechecks at a rate π can show no fewer
   than about 3/π, so set it above that for the smallest rate you recheck at while a tier is active: 10 or more at 0.3.
@@ -258,7 +261,8 @@ store to the closer. The slice is then computed from the sample, an empty one in
   that is the middle tier and not the `TeacherTierId` you declared, and two tiers that learned from the same data can agree on the same mistakes. A
   slice that declares its teacher is therefore released only on what that teacher judged; checks by another tier still tighten it, and
   `WindowCloseResult.CheckedByOthers` counts them. So that the shadow tier does not starve, give it the teacher's answers you already pay for —
-  the blind rechecks of what the middle tier settled:
+  the blind rechecks of what the middle tier settled. A decision both tiers judged has a record of each, in whichever order they come, and the
+  teacher's is the one counted (a store of your own keeps both: its key is the decision, the tier and `CheckedBy`):
 
   ```csharp
   foreach (var record in RecheckRecords.FromShadow(decision, settlement))            // the teacher settled it: probability 1

@@ -374,6 +374,71 @@ public class WindowCloseTests
             Records([]), state, inForce));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task ADecisionAMiddleTierAndTheTeacherBothJudged_IsTheTeachers_WhicheverWasKeptFirst(bool middleFirst, bool onFile)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"honeai-two-checkers-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            IRecheckStore store = onFile ? new JsonlRecheckStore(path) : new InMemoryRecheckStore();
+            // The middle tier shares the lower one's mistakes: it agrees where the teacher does not, in 200 of 400.
+            var middle = Agreeing(checkedBy: "middle");
+            var teacher = Agreeing(checkedBy: "record").Select((r, i) => i % 2 == 0 ? r with { Outcome = RecheckOutcome.Disagreed } : r).ToList();
+            foreach (var record in middleFirst ? [.. middle, .. teacher] : teacher.Concat(middle))
+                Assert.True(await store.AppendAsync(record));
+            Assert.False(await store.AppendAsync(teacher[0]));   // a redelivery
+
+            var states = new InMemoryWindowCloseState();
+            await states.SaveAsync(At(TrustState.Active, teacherQualified: true, teacher: "record"));
+            var plants = new InMemoryPlantStore();
+            foreach (var plant in Plants("record", caught: 100, missed: 0))
+                await plants.AppendAsync(plant);
+            var closed = await new WindowCloser(store, plants, states).CloseAsync(Input([Slice(teacher: "record")]));
+
+            Assert.Empty(closed.CheckedByOthers);
+            var cell = TrustLedger.Compute(TrustLedger.OnePerDecision([.. middle, .. teacher], "record"), "ml", "s", Now - Window, Now);
+            Assert.Equal((400, 0.5), (cell.Rechecks, cell.Agreement));
+            Assert.Equal(TrustState.Shadow, Assert.Single(closed.Step.Slices).Committed.State);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ADecisionTwoTiersJudged_CountsOnce_WhereNoTeacherIsNamed()
+    {
+        var both = Agreeing(checkedBy: "middle").Concat(Agreeing(checkedBy: "record")).ToList();
+
+        Assert.Equal(400, TrustLedger.Compute(both, "ml", "s", Now - Window, Now).Rechecks);
+        // Records of one checker are the caller's, whatever their ids.
+        var same = Agreeing(checkedBy: "record").Take(3).ToList();
+        Assert.Equal(6, TrustLedger.OnePerDecision([.. same, .. same], "record").Count);
+    }
+
+    [Fact]
+    public void WhereNothingMustBeCaught_ANamedTeacherNeedsNoPlants_AndItsRechecksAloneRelease()
+    {
+        var policy = Policy with { Lifecycle = Policy.Lifecycle with { Targets = Policy.Lifecycle.Targets with { NothingMustBeCaught = true } } };
+        var slice = Slice(teacher: "record") with { Caught = 0 };
+        WindowCloseResult Close(List<RecheckRecord> rechecks, List<PlantRecord>? plants = null)
+            => WindowClose.Run(Input([slice]) with { Policy = policy }, Records(rechecks, plants: plants), At(TrustState.Shadow));
+
+        Assert.Equal(TrustState.Active, Assert.Single(Close(Agreeing(checkedBy: "record")).ToAsk).Step.Standing.State);
+
+        var byTheMiddle = Close(Agreeing(checkedBy: "middle"));
+        Assert.Empty(byTheMiddle.ToAsk);
+        Assert.Equal(400, Assert.Single(byTheMiddle.CheckedByOthers).ByTier["middle"]);
+
+        // A teacher whose plants show it bad does not teach here either.
+        Assert.Empty(Close(Agreeing(checkedBy: "record"), Plants("record", caught: 10, missed: 90)).ToAsk);
+    }
+
     [Fact]
     public void RechecksJudgedByATierThatIsNotTheDeclaredTeacher_AreReported_AndDoNotRelease()
     {

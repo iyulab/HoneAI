@@ -36,7 +36,9 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// The tier above that teaches this one (its rechecks and plants are read by this id). Null when nothing teaches it — the
     /// tier is then judged as taught by a qualified teacher, which is the caller's statement that no teacher needs measuring.
     /// A slice that declares one is released on the rechecks that teacher judged: those that name another tier
-    /// (<see cref="RecheckRecord.CheckedBy"/>) are left out of the release and still tighten.
+    /// (<see cref="RecheckRecord.CheckedBy"/>) are left out of the release and still tighten, unless the teacher judged the same decision:
+    /// then its judgement is the one counted. For work declared <see cref="TrustTargets.NothingMustBeCaught"/> the teacher needs no
+    /// qualification, which is a recall of must-catch plants; name it so that its rechecks alone release.
     /// </summary>
     public string? TeacherTierId { get; init; }
 
@@ -423,15 +425,17 @@ public static partial class WindowClose
             var confidence = TightenConfidence(slice, input.LooksBetweenCloses, input.Confidence);
             var standing = state.Standings.GetValueOrDefault(key) ?? SliceStanding.New(slice.TierVersion, input.Now);
             var teacher = slice.TeacherTierId is { } id ? teachers[id] : null;
-            var mixed = CheckedByOthersThan(slice, records.Rechecks, since, input.Now);
+            // A decision the teacher judged besides a middle tier is the teacher's.
+            var rechecks = TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)), slice.TeacherTierId);
+            var mixed = CheckedByOthersThan(slice, rechecks, since, input.Now);
             if (mixed is not null)
                 others.Add(mixed);
-            LedgerCell Cell(IEnumerable<RecheckRecord> rechecks, double at) => TrustLedger.Compute(
-                rechecks, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: slice.SentUpSampled ? records.SentUp : null);
+            LedgerCell Cell(IEnumerable<RecheckRecord> counted, double at) => TrustLedger.Compute(
+                counted, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: slice.SentUpSampled ? records.SentUp : null);
             // Released on what the declared teacher judged; tightened on everything, as disagreement with any tier above is a warning.
             var othersNamed = mixed is { ByTier.Count: > 0 };
-            var cell = Cell(othersNamed ? records.Rechecks.Where(r => r.CheckedBy is null || r.CheckedBy == slice.TeacherTierId) : records.Rechecks, input.Confidence);
-            var tightenCell = othersNamed || confidence is not null ? Cell(records.Rechecks, confidence ?? input.Confidence) : null;
+            var cell = Cell(othersNamed ? rechecks.Where(r => r.CheckedBy is null || r.CheckedBy == slice.TeacherTierId) : rechecks, input.Confidence);
+            var tightenCell = othersNamed || confidence is not null ? Cell(rechecks, confidence ?? input.Confidence) : null;
             // Whether a teacher's version is new at this close: against the stretch before it, and the closes its window has already had.
             var judged = records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.DecidedAt, r.CheckedBy, r.CheckedByVersion))
                 .Concat(records.SentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.DecidedAt, r.CheckedBy, r.CheckedByVersion)))
@@ -443,7 +447,10 @@ public static partial class WindowClose
                 judged.Where(r => r.DecidedAt >= from).Select(r => (r.CheckedBy, r.CheckedByVersion)));
             var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: teacher?.Disqualified ?? false, TeacherVersionChanged: versionChanged);
-            windows.Add(new SliceWindow(slice.TierId, slice.SliceKey, slice.Pool, standing, cell, teacher?.Qualified ?? true, signals, slice.Traffic)
+            // Its qualification is a recall of must-catch plants: where nothing must be caught there is none to show, and only one shown bad counts.
+            var qualifies = teacher is null || teacher.Qualified
+                || ((slice.Lifecycle ?? input.Policy.Lifecycle).Targets.NothingMustBeCaught && !teacher.Disqualified);
+            windows.Add(new SliceWindow(slice.TierId, slice.SliceKey, slice.Pool, standing, cell, qualifies, signals, slice.Traffic)
             {
                 TightenWindow = tightenCell,
                 WindowCloses = slice.WindowCloses,

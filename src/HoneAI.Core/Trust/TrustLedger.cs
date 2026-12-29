@@ -76,8 +76,33 @@ public static class TrustLedger
     /// <summary>The most looks <see cref="ConfidenceForLooks"/> solves exactly; above it the union bound is used.</summary>
     public const int MaxExactLooks = PocockBoundary.MaxLooks;
 
+    /// <summary>
+    /// The records with each decision counted once: where two tiers above checked the same decision (<see cref="RecheckRecord.CheckedBy"/>) — on a
+    /// ladder of three tiers or more, the middle one that settled it and the teacher that rechecked it — the records of <paramref name="teacherTierId"/>
+    /// stand, and where it judged none of them, those of the tier that comes first. Two judgements of one decision are not two decisions.
+    /// </summary>
+    /// <param name="records">Recheck records of any tiers and slices, in the order they were recorded.</param>
+    /// <param name="teacherTierId">The tier whose judgement stands over another's; null when none is declared.</param>
+    public static IReadOnlyList<RecheckRecord> OnePerDecision(IEnumerable<RecheckRecord> records, string? teacherTierId = null)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        static (string, string, string, DateTimeOffset, bool) Key(RecheckRecord r) => (r.TierId, r.SliceKey, r.DecisionId, r.DecidedAt, r.Blind);
+        var all = records as IReadOnlyList<RecheckRecord> ?? [.. records];
+        var checker = new Dictionary<(string, string, string, DateTimeOffset, bool), string?>(all.Count);
+        var twice = false;
+        foreach (var r in all)
+        {
+            if (checker.TryAdd(Key(r), r.CheckedBy) || checker[Key(r)] == r.CheckedBy)
+                continue;
+            twice = true;
+            if (teacherTierId is not null && r.CheckedBy == teacherTierId)
+                checker[Key(r)] = teacherTierId;
+        }
+        return twice ? [.. all.Where(r => checker[Key(r)] == r.CheckedBy)] : all;
+    }
+
     /// <summary>Computes the cell for <paramref name="tierId"/> × <paramref name="sliceKey"/> over [<paramref name="from"/>, <paramref name="to"/>).</summary>
-    /// <param name="records">Recheck records; those outside the tier, slice or window are ignored, and so is one whose checker was shown the answer it checks (<see cref="RecheckRecord.Blind"/>) — a check that saw the answer agrees with it more often, and the ledger counts only agreement the checker reached alone.</param>
+    /// <param name="records">Recheck records, a decision two tiers checked counted once (<see cref="OnePerDecision"/>); those outside the tier, slice or window are ignored, and so is one whose checker was shown the answer it checks (<see cref="RecheckRecord.Blind"/>) — a check that saw the answer agrees with it more often, and the ledger counts only agreement the checker reached alone.</param>
     /// <param name="tierId">The tier whose rechecks the cell counts.</param>
     /// <param name="sliceKey">The slice the cell is about.</param>
     /// <param name="from">Start of the window of decision time (inclusive).</param>
@@ -107,9 +132,8 @@ public static class TrustLedger
         if (confidence is <= 0 or >= 1)
             throw new ArgumentOutOfRangeException(nameof(confidence), confidence, "Confidence lies strictly between 0 and 1.");
 
-        var window = records
-            .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt >= from && r.DecidedAt < to && r.Blind)
-            .ToList();
+        var window = OnePerDecision(records
+            .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt >= from && r.DecidedAt < to && r.Blind)).ToList();
         if (knob is not null)
             window = KnobSubsample(window, knob);
         foreach (var r in window)
@@ -318,8 +342,8 @@ public static class TrustLedger
             throw new ArgumentOutOfRangeException(nameof(decisions), decisions, "A window stands for a positive number of decisions.");
         double covered = 0;
         DateTimeOffset? start = null;
-        foreach (var r in records
-                     .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt < asOf && r.Probability > 0)
+        foreach (var r in OnePerDecision(records
+                     .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt < asOf && r.Probability > 0))
                      .OrderByDescending(r => r.DecidedAt))
         {
             start = r.DecidedAt;
@@ -351,9 +375,9 @@ public static class TrustLedger
         var bundles = new Dictionary<string, double>(StringComparer.Ordinal);
         double sum = 0, sumSquares = 0, bundledSquares = 0;
         // Records of one instant enter together: a window is cut by time, so it holds all of them or none.
-        foreach (var instant in records
+        foreach (var instant in OnePerDecision(records
                      .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt < asOf && r.Probability > 0
-                                 && r.Blind && r.Outcome != RecheckOutcome.UpperFailed)
+                                 && r.Blind && r.Outcome != RecheckOutcome.UpperFailed))
                      .GroupBy(r => r.DecidedAt)
                      .OrderByDescending(g => g.Key))
         {

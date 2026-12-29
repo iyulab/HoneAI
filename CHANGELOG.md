@@ -4,6 +4,22 @@ All notable changes to HoneAI are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and versions use semantic versioning
 (0.x while the boundary stabilizes).
 
+## [Unreleased]
+
+### Changed
+
+- **A recheck is recorded once per decision, tier and checker** (`RecheckRecord.CheckedBy`); it was once per decision and tier. If you keep rechecks in an
+  `IRecheckStore` of your own on a ladder of three tiers or more, add `CheckedBy` to its key. A ledger still counts a decision once
+  (`TrustLedger.OnePerDecision`): the declared teacher's judgement where there is one, the first recorded otherwise. Files written before are read as they are.
+
+### Fixed
+
+- **On a ladder of three tiers, the teacher's recheck is no longer dropped when the middle tier's came first.** The order the README showed lost it: both stores kept
+  the first record of a decision, so a shadow tier whose slice names its teacher stayed at `effective sample 0` and was never released.
+- **Work declared `NothingMustBeCaught` can name its teacher.** The close asked for a qualification such work cannot show, so the README said to name none, and
+  a tier was then released on a middle tier's agreement alone, with nothing in `CheckedByOthers`. The teacher now needs no qualification there (one its plants show bad still does not teach),
+  and only its rechecks release. **Name `TeacherTierId` on such slices if you have three tiers or more.**
+
 ## [0.27.0] - 2026-12-28
 
 ### Added

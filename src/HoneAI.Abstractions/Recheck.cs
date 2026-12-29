@@ -32,7 +32,7 @@ public enum RecheckOutcome
 /// </remarks>
 public sealed record RecheckRecord
 {
-    /// <summary>The decision's id — with <see cref="TierId"/>, the key a recheck is recorded under once.</summary>
+    /// <summary>The decision's id — with <see cref="TierId"/> and <see cref="CheckedBy"/>, the key a recheck is recorded under once.</summary>
     public required string DecisionId { get; init; }
 
     /// <summary>The tier that settled the decision (the one being measured).</summary>
@@ -176,8 +176,10 @@ public interface ISentUpRecheckStore
 public interface IRecheckStore
 {
     /// <summary>
-    /// Records <paramref name="record"/> unless a record for the same decision and tier exists;
-    /// returns whether it was recorded. A retried or duplicated delivery does not count twice.
+    /// Records <paramref name="record"/> unless a record for the same decision, tier and checker
+    /// (<see cref="RecheckRecord.CheckedBy"/>) exists; returns whether it was recorded. A retried or duplicated delivery does not
+    /// count twice. Keep the records of two checkers of one decision both: which one stands is the reader's question
+    /// (<c>TrustLedger.OnePerDecision</c>), and a store that keeps the first loses the teacher's when a middle tier's came before it.
     /// </summary>
     ValueTask<bool> AppendAsync(RecheckRecord record, CancellationToken cancellationToken = default);
 

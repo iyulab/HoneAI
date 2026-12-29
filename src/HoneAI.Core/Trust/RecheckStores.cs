@@ -15,13 +15,15 @@ namespace HoneAI.Trust;
 /// <summary>In-memory <see cref="IRecheckStore"/> — for tests, examples and a single process.</summary>
 public sealed class InMemoryRecheckStore : IRecheckStore
 {
-    private readonly ConcurrentDictionary<(string DecisionId, string TierId), RecheckRecord> _records = new();
+    // Kept with the order they came in: two tiers' judgements of one decision share its time, and which came first decides between them.
+    private readonly ConcurrentDictionary<(string DecisionId, string TierId, string? CheckedBy), (long Order, RecheckRecord Record)> _records = new();
+    private long _order;
 
     /// <inheritdoc />
     public ValueTask<bool> AppendAsync(RecheckRecord record, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(record);
-        return ValueTask.FromResult(_records.TryAdd((record.DecisionId, record.TierId), record));
+        return ValueTask.FromResult(_records.TryAdd((record.DecisionId, record.TierId, record.CheckedBy), (Interlocked.Increment(ref _order), record)));
     }
 
     /// <inheritdoc />
@@ -29,9 +31,9 @@ public sealed class InMemoryRecheckStore : IRecheckStore
         string tierId, string sliceKey, DateTimeOffset from, DateTimeOffset to,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        foreach (var record in _records.Values
-                     .Where(r => r.TierId == tierId && r.SliceKey == sliceKey && r.DecidedAt >= from && r.DecidedAt < to)
-                     .OrderBy(r => r.DecidedAt))
+        foreach (var (_, record) in _records.Values
+                     .Where(r => r.Record.TierId == tierId && r.Record.SliceKey == sliceKey && r.Record.DecidedAt >= from && r.Record.DecidedAt < to)
+                     .OrderBy(r => r.Record.DecidedAt).ThenBy(r => r.Order))
         {
             cancellationToken.ThrowIfCancellationRequested();
             yield return record;
@@ -42,7 +44,7 @@ public sealed class InMemoryRecheckStore : IRecheckStore
 
 /// <summary>
 /// File-backed <see cref="IRecheckStore"/>: one JSON line per recheck, append-only. A record for a
-/// decision and tier already in the file is not written again.
+/// decision, tier and checker already in the file is not written again.
 /// </summary>
 /// <remarks>
 /// One writer per file within one process is assumed (appends are serialized by an async lock;
@@ -50,10 +52,10 @@ public sealed class InMemoryRecheckStore : IRecheckStore
 /// </remarks>
 public sealed class JsonlRecheckStore : IRecheckStore
 {
-    private readonly JsonlKeyedLog<RecheckRecord, (string, string)> _log;
+    private readonly JsonlKeyedLog<RecheckRecord, (string, string, string?)> _log;
 
     /// <param name="path">JSONL file (created on first write, with parent directories).</param>
-    public JsonlRecheckStore(string path) => _log = new JsonlKeyedLog<RecheckRecord, (string, string)>(path, r => (r.DecisionId, r.TierId));
+    public JsonlRecheckStore(string path) => _log = new JsonlKeyedLog<RecheckRecord, (string, string, string?)>(path, r => (r.DecisionId, r.TierId, r.CheckedBy));
 
     /// <inheritdoc />
     public ValueTask<bool> AppendAsync(RecheckRecord record, CancellationToken cancellationToken = default)

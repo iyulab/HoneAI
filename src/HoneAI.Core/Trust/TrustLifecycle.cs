@@ -288,7 +288,7 @@ public static class TrustLifecycle
         }
         if (!teacherQualified)
             return "the tier above is not qualified to teach" + (policy.Targets.NothingMustBeCaught
-                ? "; its qualification is a must-catch recall, which work with nothing to catch cannot show — name no teacher tier to state that it needs no measuring"
+                ? "; its qualification is a must-catch recall, which work with nothing to catch cannot show — judge such a tier as taught by a qualified teacher, as WindowClose does"
                 : "");
         if (window.UpperFailureRate > policy.MaximumUpperFailureRate)
             return $"the tier above failed {window.UpperFailureRate:P0} of rechecks (limit {policy.MaximumUpperFailureRate:P0})";

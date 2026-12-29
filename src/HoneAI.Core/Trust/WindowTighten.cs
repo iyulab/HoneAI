@@ -170,7 +170,7 @@ public static partial class WindowClose
                     Rollback: false));
                 continue;
             }
-            var running = TrustLedger.Compute(records.Rechecks, slice.TierId, slice.SliceKey, open.Since, input.Now, open.Caught + slice.Caught,
+            var running = TrustLedger.Compute(TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)), slice.TeacherTierId), slice.TierId, slice.SliceKey, open.Since, input.Now, open.Caught + slice.Caught,
                 TightenConfidence(slice, input.Looks, input.Confidence) ?? input.Confidence,
                 sentUp: slice.SentUpSampled ? records.SentUp : null);
             var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,

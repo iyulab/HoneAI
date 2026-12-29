@@ -143,7 +143,7 @@ public class TrustLifecycleTests
         Assert.False(TrustLifecycle.Release(SliceStanding.New("v1", Start), window with { UpperFailures = 100 }, true, V1, NothingToCatch, Later).Moved);
         var untaught = TrustLifecycle.Release(SliceStanding.New("v1", Start), window, false, V1, NothingToCatch, Later);
         Assert.False(untaught.Moved);
-        Assert.Contains("name no teacher tier", untaught.Reason);
+        Assert.Contains("as taught by a qualified teacher", untaught.Reason);
     }
 
     [Theory]

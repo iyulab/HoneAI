@@ -46,7 +46,7 @@ public static class SelectionFit
         ArgumentNullException.ThrowIfNull(decided);
         options ??= new SelectionFitOptions();
 
-        var all = rechecks.ToList();
+        var all = TrustLedger.OnePerDecision(rechecks);
         // The validity check holds rechecks out by their decision id; k decisions under one id would all fall on one side.
         if (all.FirstOrDefault(r => r.Count != 1) is { } counted)
             throw new ArgumentException(
