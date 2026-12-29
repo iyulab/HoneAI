@@ -67,6 +67,7 @@ public sealed record Change(DateTimeOffset At, string What, string By, string Ve
 /// <summary>How a line stands now.</summary>
 /// <param name="Decides">Who settles what need not be caught: the model or the judge.</param>
 /// <param name="Version">The version of the model the standing is of.</param>
+/// <param name="Since">When the model began to decide, or the standing with the judge began.</param>
 /// <param name="AnswersNow">The version that gave the last answer.</param>
 public sealed record LineNow(string Line, string Decides, TrustState Standing, string Version, string? AnswersNow, DateTimeOffset Since, string By, bool Waits, string Why);
 
@@ -219,7 +220,23 @@ public sealed class Report
                 : waits ? $"a release waits: `loop approve {line}`"
                 : kept.State != TrustState.Shadow ? "approved; the model settles from the next close on"
                 : Now.LastClose.FirstOrDefault(o => o.SliceKey == line)?.Step.Reason ?? "";
-            return new LineNow(line, decides, kept.State, kept.TierVersion, answers, kept.Since, change?.By ?? "the rules", waits, why);
+            return new LineNow(line, decides, kept.State, kept.TierVersion, answers, decides == Loop.Model ? DecidesSince(line) : kept.Since, change?.By ?? "the rules", waits, why);
         }).ToList();
+    }
+
+    /// <summary>When the first of the policies in a row began that let the model decide on the line; the approval came a close earlier.</summary>
+    private DateTimeOffset DecidesSince(string line)
+    {
+        DateTimeOffset? since = null;
+        string? version = null;
+        foreach (var close in Closes)
+        {
+            var entry = close.InForce?.Entries.FirstOrDefault(e => e.SliceKey == line);
+            if (entry is null || entry.State == TrustState.Shadow)
+                since = null;
+            else if (since is null || entry.TierVersion != version)
+                (since, version) = (close.ClosedAt, entry.TierVersion);
+        }
+        return since!.Value;
     }
 }

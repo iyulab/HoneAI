@@ -111,15 +111,17 @@ async Task<int> Decide(string path)
     Console.WriteLine();
     Console.WriteLine($"{made.Count - refused.Count} decided: {made.Count(ByModel)} by the model, {made.Count(d => d.Provenance?.TierId == Loop.Judge)} by the judge.{(items.Count > open.Count ? $" {items.Count - open.Count} had an answer already and were left alone." : "")}");
     foreach (var (why, count) in gone)
-        Console.WriteLine($"The model gave no answer to {count}, which went to the judge: {why}.");
+        Console.WriteLine($"The model gave no answer to {count}, which went to the judge: {Ended(why)}");
     if (refused.Count == 0)
         return 0;
     Console.Error.WriteLine($"{refused.Count} REFUSED: nobody who may settle them had an answer.");
     foreach (var why in refused.GroupBy(d => d.Path[^1].Detail ?? ""))
-        Console.Error.WriteLine($"  {why.Count()}: {why.Key}.");
+        Console.Error.WriteLine($"  {why.Count()}: {Ended(why.Key)}");
     Console.Error.WriteLine("Put that right and run the same line again: only these are asked.");
     return 1;
 }
+
+static string Ended(string sentence) => sentence.EndsWith('?') ? sentence : sentence + ".";
 
 static bool ByModel(Decision d) => d.Provenance?.TierId == Loop.Model;
 
