@@ -9,10 +9,21 @@ namespace HoneAI.Agents.Mcp;
 /// Connects mloop-mcp as an MCP stdio plugin (`node &lt;entry&gt;`) and exposes its tools.
 /// This is how HoneAI.Agents dogfoods mloop-mcp.
 /// </summary>
-public sealed class McpMloopToolProvider(string mcpEntryPath, string? mloopPath = null, ILogger? logger = null)
+/// <param name="mcpEntryPath">The built entry point of mloop-mcp.</param>
+/// <param name="mloopPath">The mloop executable, passed as <c>MLOOP_PATH</c>; null leaves it to be found on the path.</param>
+/// <param name="logger">Where connecting is logged.</param>
+/// <param name="withheldEnvironmentVariables">
+/// Names of this app's environment variables the process is started without, such as the one that holds a model provider's key: mloop-mcp calls no
+/// model. A variable of another name that holds the same value is left out with it. Null: the process inherits every variable of the app.
+/// </param>
+public sealed class McpMloopToolProvider(
+    string mcpEntryPath, string? mloopPath = null, ILogger? logger = null, IReadOnlyCollection<string>? withheldEnvironmentVariables = null)
     : IMloopToolProvider, IAsyncDisposable
 {
-    private readonly McpPluginManager _manager = new();
+    private readonly McpPluginManager _manager = new()
+    {
+        WithheldEnvironmentVariables = withheldEnvironmentVariables is { Count: > 0 } withheld ? () => withheld : null,
+    };
     private readonly ILogger _logger = logger ?? NullLogger.Instance;
     private bool _connected;
 

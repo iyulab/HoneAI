@@ -1,4 +1,5 @@
 using HoneAI.Agents.Mcp;
+using IronHive.Agent.Context;
 using IronHive.Agent.Loop;
 using IronHive.Agent.Invocation;
 using Microsoft.Extensions.AI;
@@ -8,7 +9,8 @@ namespace HoneAI.Agents;
 /// <summary>
 /// MLOps agent: wraps IronHive.Agent's <see cref="AgentLoop"/>, runs under the consumer-supplied
 /// system prompt (persona), and exposes mloop-mcp tools to the LLM. The single <see cref="AgentLoop"/>
-/// instance keeps conversation history across <see cref="RunAsync"/> calls (multi-turn).
+/// instance keeps conversation history across <see cref="RunAsync"/> calls (multi-turn). A conversation that comes close to the
+/// model's window is sent with its older part summarized; the history itself is kept whole.
 ///
 /// Persona ownership lives with the consumer (HoneAI.Core RolePersona), not here — this type is the
 /// role-neutral engine/tool wiring the ②-family roles share.
@@ -30,10 +32,21 @@ public sealed class MloopAgent
 
         var tools = await toolProvider.GetToolsAsync(cancellationToken);
 
+        // Without this a conversation that has reached the window fails on every later turn. Nothing else is asked of it: a request that fits is sent as it
+        // is, without the reminders and the shortened tool results the engine would add by default.
+        var context = ContextManager.ForModel(options.ModelId ?? "", new CompactionConfig
+        {
+            MaxContextTokens = options.MaxContextTokens,
+            EnableObservationMasking = false,
+            EnableToolResultCompaction = false,
+            GoalReminder = new GoalReminderOptions { Enabled = false },
+        }, options.ChatClient);
+
         // Tool calls run within a turn, through the engine's pipeline: a call repeated without progress ends the turn and a call with an argument missing
         // is told so. The retry sits inside, around one model request, so a dropped request never runs a tool twice.
         var chatClient = options.ChatClient.AsBuilder()
             .UseToolInvocationPipeline(ToolInvocationPipeline.CreateDefault())
+            .UseToolRoundContext(context)
             .UseTransientRetry()
             .Build();
 
@@ -46,7 +59,7 @@ public sealed class MloopAgent
             Tools = [.. tools],
         };
 
-        var loop = new AgentLoop(chatClient, agentOptions);
+        var loop = new AgentLoop(chatClient, agentOptions, contextManager: context);
         return new MloopAgent(loop);
     }
 

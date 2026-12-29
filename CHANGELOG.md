@@ -6,7 +6,17 @@ All notable changes to HoneAI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **mloop-mcp can be started without your app's keys** (`McpMloopToolProvider`, `withheldEnvironmentVariables`). The process inherited every environment variable of the
+  app, a model provider's key included, though it calls no model. **Name the variables that hold your keys**; unless you do, it is as before.
+- **A conversation that comes close to the model's window goes on.** The agent sends its older part summarized (one more model request when that happens); before, every turn after the
+  window was full failed. Set `ModelId`, or the new `MloopAgentOptions.MaxContextTokens` for a model whose id does not tell its window. A shorter conversation is sent as before.
+
 ### Changed
+
+- Requires IronHive.Agent 0.105.0 (was 0.103.0). A turn whose tool call was cut off at `MaxTokens` ends with the stop reason `OutputLimit` (was `ToolTerminated`), and a call that brings the same
+  result a third time is refused once before it ends the turn.
 
 - **A recheck is recorded once per decision, tier and checker** (`RecheckRecord.CheckedBy`); it was once per decision and tier. If you keep rechecks in an
   `IRecheckStore` of your own on a ladder of three tiers or more, add `CheckedBy` to its key. A ledger still counts a decision once

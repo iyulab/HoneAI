@@ -35,6 +35,57 @@ public class McpMloopToolProviderTests
         Assert.Null(config.Environment);
     }
 
+    [Theory]
+    [InlineData(false, "secret-value-of-the-app")]
+    [InlineData(true, "")]
+    public async Task The_process_is_started_without_the_variables_it_is_told_to_leave_out(bool withhold, string expected)
+    {
+        // A server of one tool, in plain node, that answers with what it sees of the variable.
+        const string Server = """
+            const rl = require('readline').createInterface({ input: process.stdin });
+            const send = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+            rl.on('line', line => {
+              const m = JSON.parse(line);
+              if (m.method === 'initialize') send(m.id, { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 's', version: '1' } });
+              else if (m.method === 'tools/list') send(m.id, { tools: [{ name: 'seen', inputSchema: { type: 'object' } }] });
+              else if (m.method === 'tools/call') send(m.id, { content: [{ type: 'text', text: '[' + (process.env.HONEAI_TEST_KEY || '') + ']' }] });
+              else if (m.id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } }));
+            });
+            """;
+        Assert.SkipUnless(NodeRuns(), "node is not on this machine");
+        var entry = Path.Combine(Path.GetTempPath(), $"honeai-mcp-{Guid.NewGuid():N}.js");
+        await File.WriteAllTextAsync(entry, Server, TestContext.Current.CancellationToken);
+        Environment.SetEnvironmentVariable("HONEAI_TEST_KEY", "secret-value-of-the-app");
+        try
+        {
+            await using var provider = new McpMloopToolProvider(entry, withheldEnvironmentVariables: withhold ? ["HONEAI_TEST_KEY"] : null);
+            var tool = Assert.IsType<AIFunction>(Assert.Single(await provider.GetToolsAsync(TestContext.Current.CancellationToken)), exactMatch: false);
+
+            var answer = await tool.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Contains($"[{expected}]", System.Text.Json.JsonSerializer.Serialize(answer), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HONEAI_TEST_KEY", null);
+            File.Delete(entry);
+        }
+    }
+
+    private static bool NodeRuns()
+    {
+        try
+        {
+            using var node = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", "--version") { RedirectStandardOutput = true });
+            node!.WaitForExit();
+            return node.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
     [Fact]
     public void EnsureToolsLoaded_throws_when_mcp_exposes_no_tools()
     {

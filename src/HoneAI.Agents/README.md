@@ -18,7 +18,8 @@ using HoneAI.Agents.Mcp;
 // The consumer supplies the persona (typically HoneAI.Core RolePersona) as the system prompt.
 await using var tools = new McpMloopToolProvider(
     mcpEntryPath: "mcp/build/index.js",   // built mloop-mcp entry
-    mloopPath:    "/path/to/mloop");       // mloop executable (via MLOOP_PATH)
+    mloopPath:    "/path/to/mloop",        // mloop executable (via MLOOP_PATH)
+    withheldEnvironmentVariables: ["OPENAI_API_KEY"]);  // your app's keys: mloop-mcp calls no model
 
 var agent = await MloopAgent.CreateAsync(
     new MloopAgentOptions
@@ -38,8 +39,8 @@ await foreach (var chunk in agent.RunStreamingAsync("이 프로젝트의 데이�
 
 - **`MloopAgent`** — wraps IronHive.Agent's `AgentLoop`; multi-turn history across `RunAsync`/`RunStreamingAsync`.
 - **`MloopToolPolicy`** + **`PolicedMloopToolProvider`** — opt-in limits on which mloop-mcp tools an agent is given and which arguments of those it may use. `MloopToolPolicy.WithoutTrainingOrPromotion` leaves out the tools that train a model or move production; `AllowOnly(...)` offers nothing else, also a tool added later; `ForbidArguments("mloop_promote", "force")` offers a tool without an argument in its schema and refuses a call that sets it anyway. Wrap the tool provider: `new PolicedMloopToolProvider(tools, MloopToolPolicy.WithoutTrainingOrPromotion)`. Without a policy every tool is offered, as before.
-- **`MloopAgentOptions`** — `ChatClient` + required `SystemPrompt` (persona), optional `ModelId`/`Temperature`/`MaxTokens`.
-- **`IMloopToolProvider`** / **`McpMloopToolProvider`** — connects mloop-mcp as an MCP stdio plugin and exposes its tools (fail-fast if zero tools).
+- **`MloopAgentOptions`** — `ChatClient` + required `SystemPrompt` (persona), optional `ModelId`/`Temperature`/`MaxTokens`/`MaxContextTokens`. Set `ModelId`, or `MaxContextTokens` for a local model: a conversation that comes close to the window is then sent with its older part summarized instead of failing.
+- **`IMloopToolProvider`** / **`McpMloopToolProvider`** — connects mloop-mcp as an MCP stdio plugin and exposes its tools (fail-fast if zero tools). Unless you name `withheldEnvironmentVariables`, the process inherits every environment variable of your app.
 
 ## License
 
