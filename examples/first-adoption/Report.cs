@@ -3,7 +3,10 @@ using HoneAI.Trust;
 
 namespace FirstAdoption;
 
-/// <summary>A week of a line: what was decided and by whom, what the judge was asked for it, and what the close found.</summary>
+/// <summary>
+/// A week of a line: what was decided and by whom, what the judge was asked for it, and what the close found. An item refused in one week and
+/// decided in a later one is in both.
+/// </summary>
 public sealed record LineWeek
 {
     public required string Line { get; init; }
@@ -15,10 +18,13 @@ public sealed record LineWeek
     /// <summary>Why the decisions the model did not settle went up.</summary>
     public required WentUp WentUp { get; init; }
 
-    /// <summary>What the judge was asked: first answers, second looks at what the model settled, and known items.</summary>
+    /// <summary>What the judge was asked: for a first answer, for a second look at what the model settled, and about known items.</summary>
     public required int JudgeAnswers { get; init; }
     public required int SecondLooks { get; init; }
     public required int KnownAsked { get; init; }
+
+    /// <summary>How many of all these got no answer. A second look without one is not asked again: what the model settled there stays unchecked.</summary>
+    public required int Unanswered { get; init; }
 
     /// <summary>What the model let through and a second look then said must be caught. The answer given stands in the record; these are yours to act on.</summary>
     public required IReadOnlyList<string> LetThrough { get; init; }
@@ -77,15 +83,16 @@ public sealed record LineNow(string Line, string Decides, TrustState Standing, s
 /// <summary>Reads the record back. It writes nothing.</summary>
 public sealed class Report
 {
+    private readonly IReadOnlyList<Decision> _tries;
     private readonly IReadOnlyDictionary<string, Decision> _decisions;
     private readonly List<WindowCloseState> _history = [];
     private readonly List<PlantRecord> _known = [];
 
-    private Report(IReadOnlyDictionary<string, Decision> decisions) => _decisions = decisions;
+    private Report(IReadOnlyList<Decision> tries) => (_tries, _decisions) = (tries, Record.LastOfEach(tries));
 
     public static async Task<Report> ReadAsync(Record record)
     {
-        var report = new Report(record.Decisions());
+        var report = new Report([.. record.Tries()]);
         await foreach (var kept in record.Policy.HistoryAsync())
             report._history.Add(kept);
         await foreach (var known in record.Known.ReadAsync(Loop.Judge, DateTimeOffset.MinValue, DateTimeOffset.MaxValue))
@@ -103,7 +110,7 @@ public sealed class Report
         List<WeekReport> weeks = [];
         if (_decisions.Count == 0)
             return weeks;
-        var from = _decisions.Values.Min(d => d.At);
+        var from = _tries.Min(d => d.At);
         foreach (var close in Closes)
         {
             var to = close.ClosedAt!.Value;
@@ -117,16 +124,17 @@ public sealed class Report
 
     private WeekReport Week(DateTimeOffset from, DateTimeOffset to, WindowCloseState? close)
     {
-        var decisions = _decisions.Values.Where(d => d.At >= from && (close is null || d.At < to)).ToList();
+        // As it was in that week: what is decided later does not take a refusal out of a week that is closed.
+        var decisions = Record.LastOfEach(_tries.Where(d => d.At >= from && (close is null || d.At < to))).Values.ToList();
         var known = _known.Where(k => k.JudgedAt >= from && (close is null || k.JudgedAt < to)).ToList();
         var lines = decisions.Select(d => d.Line).Concat(close?.LastClose.Select(o => o.SliceKey) ?? []).Distinct().Order(StringComparer.Ordinal);
         return new WeekReport(close is null ? null : Dates.Day(to), from, to, close?.InForce?.Version,
             new JudgeFound(known.Count, known.Count(k => k.AnsweredMustCatch), close?.QualifiedTeachers.GetValueOrDefault(Loop.Judge)),
-            lines.Select(line => Line(line, decisions.Where(d => d.Line == line).ToList(), known.Count(k => k.SliceKey == line),
+            lines.Select(line => Line(line, decisions.Where(d => d.Line == line).ToList(), known.Where(k => k.SliceKey == line).ToList(),
                 close?.LastClose.FirstOrDefault(o => o.SliceKey == line))).ToList());
     }
 
-    private static LineWeek Line(string line, List<Decision> decisions, int known, SliceOutcome? close)
+    private static LineWeek Line(string line, List<Decision> decisions, List<PlantRecord> known, SliceOutcome? close)
     {
         var up = decisions.Where(d => d.Provenance?.TierId != Loop.Model).Select(d => d.Path[0]).ToList();
         var gone = up.Where(s => s.Outcome == StepOutcome.Abstained).ToList();
@@ -144,7 +152,9 @@ public sealed class Report
                 gone.GroupBy(s => s.Detail ?? "no reason given").ToDictionary(g => g.Key, g => g.Count())),
             JudgeAnswers = decisions.Count(d => d.Path.Any(s => s.TierId == Loop.Judge)),
             SecondLooks = decisions.Count(d => d.SecondLook is not null),
-            KnownAsked = known,
+            KnownAsked = known.Count,
+            Unanswered = decisions.Count(d => d.Path.Any(s => s.TierId == Loop.Judge && s.Answer is null)) + decisions.Count(d => d.SecondLook is { Answer: null })
+                + known.Count(k => k.Outcome == PlantOutcome.Failed),
             LetThrough = decisions.Where(d => d.Provenance?.TierId == Loop.Model && d.Checked.Any(r => r.UpperMustCatch && r.Outcome != RecheckOutcome.UpperFailed)).Select(d => d.Id).ToList(),
             Found = close is null ? null : FoundBy(close, decisions),
         };

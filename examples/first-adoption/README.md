@@ -163,12 +163,12 @@ A second look can find a defect in a part the model already let through. The ans
 | What | What happens |
 |---|---|
 | the server is down, refuses the token or has reached its limit | the judge answers; `decide` says how many decisions that were and why, and `report` counts them apart from those the model was not allowed to settle |
-| the judge has no answer | the model still settles what it has earned; the rest is refused, with the reason, and `decide` ends with exit code 1. Run the same line again later: only those are asked |
+| the judge has no answer | the model still settles what it has earned; the rest is refused, with the reason, and `decide` ends with exit code 1. Run the same line again later: only those are asked. A second look without an answer is not asked again; `decide` and `close` say how many there were |
 | both | everything is refused, with both reasons |
 | the judge has no answer to the known items of a close | the week is not closed, and the message says why and how long the policy lasts. Run the same line again |
 | a close is stopped, by a kill or a power cut | nothing was closed. Run the same line again; nothing is counted twice |
 | a second close starts while one runs, or the week is closed already | it says so, changes nothing, and ends with 0 |
-| a line of a file was cut short | every command names it and skips it, and what it carried did not happen: decide or close again |
+| a line of a file was cut short | it is skipped, and every command names it and says what to run again, until that is done |
 
 A command that fails ends with exit code 1 and one sentence that names the cause.
 

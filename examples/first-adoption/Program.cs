@@ -75,8 +75,8 @@ catch (Exception unforeseen) when (unforeseen is IOException or UnauthorizedAcce
 static Record Opened(Settings settings)
 {
     var record = new Record(settings.Record);
-    foreach (var cut in record.CutLines().GroupBy(c => c.File))
-        Console.Error.WriteLine($"{cut.Key}: line {string.Join(", ", cut.Select(c => c.Line))} was cut short and is skipped; what it carried did not happen. Decide or close again what is missing.");
+    foreach (var (file, line, remedy) in record.CutLines())
+        Console.Error.WriteLine($"{file}: line {line} was cut short and is skipped. {remedy}");
     return record;
 }
 
@@ -124,6 +124,8 @@ async Task<int> Decide(string path)
         Console.WriteLine($"The model gave no answer to {count}, which went to the judge: {Ended(why)}");
     if (letThrough.Count > 0)
         Console.WriteLine($"SECOND LOOK: the judge says {string.Join(" or ", settings.MustCatch)} of {letThrough.Count} the model let through: {string.Join(", ", letThrough)}.");
+    foreach (var unseen in made.Where(d => d.SecondLook is { Answer: null }).GroupBy(d => d.SecondLook!.Detail ?? "no reason given"))
+        Console.WriteLine($"{unseen.Count()} second looks at what the model settled got no answer from the judge, so nobody checked those: {Ended(unseen.Key)}");
     if (refused.Count == 0)
         return 0;
     Console.Error.WriteLine($"{refused.Count} REFUSED: nobody who may settle them had an answer.");
@@ -197,23 +199,29 @@ void Print(WeekReport week)
             Console.WriteLine($"           went to the judge: {string.Join(", ", reasons.Where(r => r.Count > 0).Select(r => $"{r.Count} {r.Why}"))}");
         foreach (var (why, count) in up.Reasons)
             Console.WriteLine($"             {count}: {why}");
-        Console.WriteLine($"           judge asked {line.JudgeAnswers + line.SecondLooks + line.KnownAsked} times ({line.JudgeAnswers} answers, {line.SecondLooks} second looks, {line.KnownAsked} known items): {(line.Saved >= 0 ? $"{line.Saved} saved" : $"{-line.Saved} more than without the model")}");
+        Console.WriteLine($"           judge asked {line.JudgeAnswers + line.SecondLooks + line.KnownAsked} times ({line.JudgeAnswers} first answers, {line.SecondLooks} second looks, {line.KnownAsked} known items{(line.Unanswered > 0 ? $"; {line.Unanswered} of them got no answer" : "")}): {(line.Saved >= 0 ? $"{line.Saved} saved" : $"{-line.Saved} more than without the model")}");
         if (line.LetThrough.Count > 0)
             Console.WriteLine($"           a second look says these had to be caught, and the model let them through: {string.Join(", ", line.LetThrough)}");
         if (line.Found is not { } found)
             continue;
         Console.WriteLine($"           {found.Version}: {found.Checked} answers checked, {Percent(found.Agreement)} agree; of what must be caught it sent up {found.Caught} and missed {found.MissesSeen} seen ({found.MissesEstimated:0.#} estimated, {Percent(found.MissRate)}; at most {Percent(found.MissRateAtMost)} to come)");
-        Console.WriteLine($"           {Standing(found)}");
+        Console.WriteLine($"           {Standing(found, line)}");
     }
     Console.WriteLine($"  judge    found {week.Judge.Found} of {week.Judge.Known} known items{week.Judge.Qualified switch { true => ": it may teach the model", false => $": NOT enough to teach the model (at least {Percent(Loop.JudgeRule.MinimumRecall)} must be shown), so nothing is released on its word", null => "" }}");
 }
 
-static string Standing(Found f) => f.Waits ? $"READY: {f.Reason}"
+static string Standing(Found f, LineWeek week) => f.Waits ? $"READY: {f.Reason}"
     : f.To > f.From ? $"RELEASED automatically: {f.Reason}"
     : f.To < f.From ? $"THE RIGHT IS LOST: {f.Reason}"
     : f.To == TrustState.Shadow ? $"stays with the judge: {f.Reason}"
-    : f.Checked == 0 ? "the model keeps the line, and none of its answers was checked this week: is the judge there?"
+    : f.Checked == 0 ? $"the model keeps the line, and none of its answers was checked this week: {NothingChecked(week)}"
     : "the model keeps the line: nothing shown against it";
+
+static string NothingChecked(LineWeek week)
+    => week.Decisions == 0 ? "nothing was decided here"
+    : week.WentUp.ModelUnavailable == week.Decisions ? "it gave none, as it could not be asked"
+    : week.SecondLooks > 0 && week.Unanswered > 0 ? "the judge gave no answer to the second looks"
+    : "none was drawn for a second look";
 
 async Task<int> Say(string line, bool yes)
 {

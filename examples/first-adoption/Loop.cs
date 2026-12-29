@@ -144,7 +144,7 @@ public sealed class Loop : IDisposable
     public async Task<WindowCloseResult> CloseAsync(DateTimeOffset? asOf)
     {
         var state = await _record.Policy.LoadAsync();
-        var from = state.ClosedAt ?? _record.Decisions().Values.Where(d => asOf is null || d.At < asOf).Select(d => (DateTimeOffset?)d.At).Min()
+        var from = state.ClosedAt ?? _record.Tries().Where(d => asOf is null || d.At < asOf).Select(d => (DateTimeOffset?)d.At).Min()
             ?? throw new LoopException("There is nothing to close: no decision was made yet. Start with `loop decide <table>`.");
         await AskKnownAsync(from, asOf);
 

@@ -41,7 +41,7 @@ public sealed record Taught(string Id, DateTimeOffset At);
 
 /// <summary>
 /// The record: a folder of files, one JSON object a line. A line is written whole or not at all, and one that a stop of the machine cut short
-/// is skipped: what it carried did not happen.
+/// is skipped, as if it had not been written; <see cref="CutLines"/> says what to do about it.
 /// </summary>
 /// <remarks>
 /// decisions.jsonl  every decision and what it is evidence of (the last line of an id is the one that counts)
@@ -67,10 +67,16 @@ public sealed class Record(string folder)
     private string TaughtFile => Path.Combine(folder, "taught.jsonl");
 
     /// <summary>The decisions by id, in the order they were made.</summary>
-    public IReadOnlyDictionary<string, Decision> Decisions()
+    public IReadOnlyDictionary<string, Decision> Decisions() => LastOfEach(Tries());
+
+    /// <summary>Everything `decide` recorded: an item that was refused and decided later is in it twice.</summary>
+    public IEnumerable<Decision> Tries() => Read<Decision>(DecisionsFile);
+
+    /// <summary>The last word on each id, in the order they were made.</summary>
+    public static IReadOnlyDictionary<string, Decision> LastOfEach(IEnumerable<Decision> tries)
     {
         var byId = new Dictionary<string, Decision>();
-        foreach (var decision in Read<Decision>(DecisionsFile))
+        foreach (var decision in tries)
         {
             byId.Remove(decision.Id);
             byId[decision.Id] = decision;
@@ -119,19 +125,51 @@ public sealed class Record(string folder)
         }
     }
 
-    /// <summary>The lines of the files that cannot be read, because a stop of the machine cut them short. They are skipped, and somebody should know.</summary>
-    public IEnumerable<(string File, int Line)> CutLines()
+    /// <summary>
+    /// The lines that cannot be read, because a stop of the machine cut them short, each with what to do about it. They are skipped, and somebody
+    /// should know. One that was put right since, or that nothing can be done about any more, is not named again.
+    /// </summary>
+    public IEnumerable<(string File, int Line, string Remedy)> CutLines()
     {
-        foreach (var path in new[] { DecisionsFile, Path.Combine(folder, "known.jsonl"), PolicyFile, TaughtFile }.Where(File.Exists))
+        const string judged = "It was the judge's answer to a known item: the next `loop close` asks for it again if its week is still open.";
+        foreach (var (path, again, remedy) in new (string, bool, Func<string?, string>)[]
         {
+            (DecisionsFile, true, id => $"The decision{(id is null ? "" : $" on {id}")} counts as not made: run its `loop decide` again."),
+            (Path.Combine(folder, "known.jsonl"), false, _ => judged),
+            (PolicyFile, false, _ => "The last `loop close`, `loop approve` or `loop decline` does not count: run it again."),
+            (TaughtFile, true, id => $"MLoop may have the answer{(id is null ? "" : $" on {id}")} already: `loop teach` sends it again, and it counts once."),
+        })
+        {
+            if (!File.Exists(path))
+                continue;
+            var cut = new List<(int Line, string? Id)>();
             var number = 0;
             using var reader = Open(path);
             while (reader.ReadLine() is { } line)
             {
                 number++;
-                if (line.Length > 0 && !IsWhole(line))
-                    yield return (path, number);
+                if (line.Length == 0)
+                    continue;
+                if (!IsWhole(line))
+                    cut.Add((number, again ? Id(line) : null));
+                else if (cut.Count > 0 && again)
+                {
+                    // Only the same id again puts it right.
+                    if (Id(line) is { } id)
+                        cut.RemoveAll(c => c.Id == id);
+                }
+                else
+                    cut.Clear();   // a later close or word took its place
             }
+            foreach (var (line, id) in cut)
+                yield return (path, line, remedy(id));
+        }
+
+        // The id is what a line begins with, so it is there unless almost all of the line is gone.
+        static string? Id(string line)
+        {
+            var found = System.Text.RegularExpressions.Regex.Match(line, """^\{"id":("(?:[^"\\]|\\.)*")""");
+            return found.Success ? JsonSerializer.Deserialize<string>(found.Groups[1].Value) : null;
         }
 
         static bool IsWhole(string line)
