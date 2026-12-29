@@ -27,6 +27,8 @@ contracts. No third-party dependencies.
 - **`HttpMLoopClient`** — `IMLoopClient` over MLoop's REST API (`mloop serve`). MLoop is reached
   over the wire, never referenced as an SDK. Construct it with an `HttpClient` whose `BaseAddress`
   and bearer token you configure (e.g. via `IHttpClientFactory`).
+- **`MLoopJudge<TInput>`** — a classification model behind `mloop serve` as a tier: each answer names the version of the model
+  that gave it, and a server that cannot be reached is an abstention with the reason.
 - **`JsonlProvenanceSink`** — file-backed `IProvenanceSink` appending each assessment as one JSON
   line. Append-only, Git-friendly.
 - **`InMemoryReviewStore`** / **`JsonlReviewStore`** — `IReviewStore` in memory, or as an append-only JSONL
@@ -37,6 +39,12 @@ contracts. No third-party dependencies.
   `IReviewStore` and an `ILifecycleStore`, recording each stage to an optional `IProvenanceSink`.
 - **`RolePersona`** — builds domain-neutral persona instructions for a trust-loop role, with the
   consumer's domain colour injected into a `{Domain}` slot.
+
+## Where to start
+
+With a model served by MLoop and a judge you already trust, copy
+[`examples/first-adoption`](https://github.com/iyulab/HoneAI/blob/main/examples/first-adoption/README.md): a small console program that
+keeps the model in shadow until it has shown itself, closes a week with one line and records who decided what.
 
 ## Example — two tiers and a person
 

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>loop</AssemblyName>
+    <RootNamespace>FirstAdoption</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The version is here, in the copy you keep, and not in a file above it. -->
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="HoneAI.Core" Version="0.28.0" />
+  </ItemGroup>
+
+  <!-- `dotnet publish -o app` puts the program here; it is not a source. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);app/**;record/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+</Project>

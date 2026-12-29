@@ -1,0 +1,34 @@
+{
+  // ---- your model: the address `mloop serve` prints. The token comes from the environment variable MLOOP_TOKEN, never from this file.
+  "mloop": "http://127.0.0.1:5000",
+  "model": "default",
+
+  // ---- your data: the columns that name a decision and the line it belongs to. Trust is earned line by line.
+  // Every other column goes to the model and to the judge; "result" is the one with the true answer, which neither is shown.
+  "id": "id",
+  "line": "line",
+  "result": "result",
+
+  // ---- your answers: what the model may settle once it has earned it, and what must be caught, which always goes to the judge.
+  "mayDecide": [ "normal" ],
+  "mustCatch": [ "defect" ],
+
+  // ---- your judge: the one you trust today. Either a table of answers (columns id, answer) or a program of your own:
+  // "judge": { "program": [ "python3", "my-judge.py" ], "timeoutSeconds": 60 }
+  // A person or an LLM: see Judges.cs.
+  "judge": { "answers": "sample/answers.csv" },
+
+  // Items whose must-catch answer is known: the judge is asked some of them every week, without being told, to see that it still finds them.
+  "known": "sample/known.csv",
+  "knownPerWeek": 30,
+
+  // ---- your promise.
+  "agreement": 0.95,
+  "missLimit": 0.05,
+
+  // false: a release waits for `loop approve <line>`. true: it takes effect at the close that finds the promise kept.
+  "automaticRelease": false,
+
+  // Where the record is kept: lines of JSON.
+  "record": "record"
+}

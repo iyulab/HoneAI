@@ -60,56 +60,20 @@ dotnet add package HoneAI.Agents
 
 ### First adoption: a model served by MLoop earns its slice
 
-The whole loop, end to end — a model trained and served by [MLoop](https://github.com/iyulab/MLoop) as the lowest tier,
-a teacher above it, the evidence kept in files between runs. Its runnable form is
-[`MLoopReferenceRunTests`](tests/HoneAI.Tests/MLoopReferenceRunTests.cs), which CI runs against a real `mloop serve`; the
-sections below explain each part.
+**[`examples/first-adoption`](examples/first-adoption/README.md) is the whole loop as a small console program to copy and change**: a model trained and served by
+[MLoop](https://github.com/iyulab/MLoop), below a judge you trust already (a person, a rule, a paid LLM). Its README stands it up in some ten commands, with
+sample data. The judge answers everything while the model's answers are compared with its own in the background; where the model has shown that it keeps
+your promise, you let it decide, and the judge is asked less than half as often; a model that gets worse or is replaced loses the right by itself. CI runs that README
+as written against a real `mloop serve`.
 
-```csharp
-using HoneAI;
-using HoneAI.Routing;
-using HoneAI.Trust;
+In a host of your own, these are the parts the example puts together (its `Loop.cs`):
 
-// The model behind `mloop serve`, as a judge: its answer is the class MLoop predicts.
-var mloop = new HttpMLoopClient(new HttpClient { BaseAddress = new Uri("http://localhost:5000/") /* + a bearer token */ });
-var model = Judge.From<Part, string>(new Tier { Id = "model", Kind = JudgeKind.Ml, Version = "exp-001", CostRank = 1 },
-    async (part, _, ct) =>
-    {
-        var answer = await mloop.PredictAsync(new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1, ["x2"] = part.X2 }), ct);
-        return JudgeVerdict<string>.Answer(answer.Value.Outputs["predictedLabel"]!.ToString()!, answer.Provenance.Confidence);
-    });
-var teacher = Judge.From<Part, string>(new Tier { Id = "teacher", Kind = JudgeKind.Llm, Version = "t1", CostRank = 2 },
-    async (part, _, ct) => JudgeVerdict<string>.Answer(await AskTheTeacherAsync(part, ct)));
-var settlement = SettlementPolicy.Categorical(settleable: ["normal"], mustCatch: ["defect"]);
-
-// Every decision: route under the snapshot in force (null before the first close: the model is in shadow), and record
-// what the ledger counts — the model's shadow answers checked against the tier that settled, the must-catch answers it sent up.
-PolicySnapshot? snapshot = null;
-var router = new TieredRouter<Part, string>([model, teacher], settlement, SliceKey.From<Part>("line-v1", p => p.Line),
-    part => part.Id, () => snapshot);
-var rechecks = new JsonlRecheckStore("state/rechecks.jsonl");
-var decision = await router.DecideAsync(part);
-foreach (var record in RecheckRecords.FromShadow(decision, settlement))
-    await rechecks.AppendAsync(record);
-caught += RecheckRecords.CaughtBy(decision, settlement).Count(tier => tier == "model");
-if (decision.Prediction.Provenance is { TierId: "model", Sample.Drawn: true })   // settled by the model and drawn: recheck it blind
-    await rechecks.AppendAsync(RecheckRecords.From(decision, await router.RecheckAsync(part, decision.DecisionId, "teacher"), settlement));
-
-// Every week: close the window over the stores, and send the snapshot to the sites.
-var closer = new WindowCloser(rechecks, new JsonlPlantStore("state/plants.jsonl"), new JsonlWindowCloseState("state/window-state.jsonl"));
-var closed = await closer.CloseAsync(new WindowCloseInput
-{
-    Version = "line-2026-48", Now = now, Window = TimeSpan.FromDays(7), Policy = policy,
-    Slices = [new WindowSlice("model", "line-a", "plant", traffic, "exp-001") { TeacherTierId = "teacher", Caught = caught }],
-    Teacher = new TeacherPolicy { MinimumRecall = 0.8, Margin = 0.05 },
-});
-snapshot = closed.Step.Snapshot;
-
-// When a person approves a release the close put forward, keep it; the next close issues it.
-foreach (var waiting in closed.Step.AwaitingApproval)
-    if (await APersonApprovesAsync(waiting))
-        await closer.ApproveAsync(waiting);
-```
+- `MLoopJudge<TInput>` over `HttpMLoopClient` is the model, and `Judge.From` wraps what you trust today; a `TieredRouter` with both answers each input;
+- `RecheckRecords.FromShadow` and `RecheckRecords.SentUpCaught` say what each decision is evidence of, and `RecheckRecords.From` what a second look is (asked with
+  `RecheckAsync` where `Provenance.Sample.Drawn` says so); keep them in an `IRecheckStore` and an `ISentUpRecheckStore`;
+- `WindowCloser` closes the week over those stores and keeps the standings, the policy in force and the numbers behind them in an `IWindowCloseState`; its `ApproveAsync` keeps a
+  person's yes, which the next close puts in force;
+- `LabelConfirmation` and `MLoopFeedbackSink` send what the judge confirmed back to MLoop, for `mloop retrain`.
 
 These settings matter on the first day:
 
@@ -117,6 +81,9 @@ These settings matter on the first day:
   and a router calls `/predict` once per decision. A refused call is an abstention: the decision goes up to the teacher without
   an error, the shadow window fills more slowly and the teacher's bill grows. The limit is one server setting applied to every
   caller: raise it above the router's peak rate (`0` = none), for example `Serve__RateLimit__PermitsPerMinute=0` in the server's environment.
+- **Releasing without a person.** `LifecyclePolicy.AutoRelease` is off by default. Turn `ReleaseOnMissRateAhead` on with it: a release is then judged on what is to come
+  and not only on the week that was seen. In a simulation of 400 decisions a week with a fifth of them defects and a limit of 5 %, a model that misses 10 % was released at least once
+  within twelve weeks in 42 % of 200 runs without it and in 1 % with it. The price is time: a model that misses 0.5 % was released by the fifth close in 95 % of the runs instead of the second.
 - **How long a snapshot lives.** A site whose snapshot is past `IssuePolicy.HardLife` fails closed — every tier below the top goes
   up — and only a close issues a new one. Close at least as often as a snapshot lives.
 - **What your windows can show.** A release needs the miss rate's upper bound under `TrustTargets.MissLimit`, and with no miss at

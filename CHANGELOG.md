@@ -16,6 +16,12 @@ All notable changes to HoneAI are documented here. The format follows
   MLoop logged it under (`JudgeVerdict.Annotations`), and when the server cannot answer it abstains with a reason a person can act on.
 - **One save is the whole close.** The kept state holds the snapshot in force (`WindowCloseState.InForce`), what the last close judged and on which numbers (`LastClose`, `SliceOutcome.Window`) and what
   a person said (`Decided`). A process stopped during a close has closed nothing, and one stopped after it has lost nothing.
+- **[`examples/first-adoption`](examples/first-adoption/README.md)**: the whole loop as a small console program to copy and change. A model served by MLoop below a judge you trust, week by week: decide,
+  close, approve, teach, and a record that answers who decided what, why and under which policy. CI runs its README as written against a real `mloop serve`.
+- **The path of a decision says what each tier answered** (`TierStep.Answer`, `TierStep.Confidence`), so the provenance alone shows what a model in shadow said.
+- **An expired policy can refuse instead of settling** (`TieredRouterOptions.SettleUnverified = false`): where the policy has run out and nobody above answers, the decision is refused with the cause.
+  By default the lowest answer is still given, marked `Unverified`.
+- `JsonlWindowCloseState.HistoryAsync()` reads every state the file has held, oldest first: each close, approval and rejection.
 - **A release can be approved from another process**: `WindowCloser.ApproveAsync(tierId, sliceKey, by, at)` and `RejectAsync`, over `WindowCloseState.Waiting()`.
 - **mloop-mcp can be started without your app's keys** (`McpMloopToolProvider`, `withheldEnvironmentVariables`). The process inherited every environment variable of the
   app, a model provider's key included, though it calls no model. **Name the variables that hold your keys**; unless you do, it is as before.

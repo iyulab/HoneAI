@@ -3,14 +3,18 @@ name: CI
 on:
   push:
     branches: [ main, develop ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'examples/**'   # its README is what the example check runs
   pull_request:
     branches: [ main, develop ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'examples/**'   # its README is what the example check runs
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -111,7 +115,7 @@ jobs:
           echo "::warning::Vulnerable packages detected (Moderate or Low). See the report above."
         fi
 
-  # The loop against a real MLoop server (MLoopReferenceRunTests): a model trained by the mloop CLI, served by `mloop serve`,
+  # The loop against a real MLoop server (MLoopReferenceRunTests, and the example a reader copies): a model trained by the mloop CLI, served by `mloop serve`,
   # routed, checked in shadow, released by an approval and settling decisions itself. The other job skips that test (it needs
   # HONEAI_MLOOP); this one installs the MLoop version HttpMLoopClient is checked against and runs it. One OS: the test exercises
   # the HTTP contract and the trust loop, not the platform.
@@ -119,7 +123,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      MLOOP_VERSION: 0.57.1
+      MLOOP_VERSION: 0.60.1
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -140,3 +144,11 @@ jobs:
         HONEAI_MLOOP_REQUIRED: '1'   # a skip here would pass having run nothing
       run: dotnet test tests/HoneAI.Tests --configuration Release --filter "FullyQualifiedName~MLoopReferenceRunTests"
 
+    # The example a reader copies, run as its README says, on the packages of this tree under the version the example names.
+    - name: Pack for the example
+      run: |
+        version=$(sed -n 's/.*"HoneAI.Core" Version="\([^"]*\)".*/\1/p' examples/first-adoption/first-adoption.csproj)
+        for p in Abstractions Core; do dotnet pack "src/HoneAI.$p" -c Release -p:Version="$version" -o "$RUNNER_TEMP/feed"; done
+
+    - name: Run the README of examples/first-adoption
+      run: python3 scripts/example-check.py --mloop "$RUNNER_TEMP/mloop/mloop" --feed "$RUNNER_TEMP/feed"
