@@ -4,9 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -190,16 +187,10 @@ public sealed class JsonlPlantStore : IPlantStore
 /// <summary>
 /// An append-only JSONL file of records, each written once per key. One writer per file within one
 /// process (appends are serialized by an async lock; processes do not coordinate); the keys already
-/// written are read once, on the first append.
+/// written are read once, on the first append. A line a crash cut short is skipped, and the next one starts on a line of its own.
 /// </summary>
 internal sealed class JsonlKeyedLog<T, TKey> where T : class
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new JsonStringEnumConverter() },
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private readonly string _path;
     private readonly Func<T, TKey> _keyOf;
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -224,14 +215,11 @@ internal sealed class JsonlKeyedLog<T, TKey> where T : class
                 await foreach (var existing in ReadAllAsync(cancellationToken).ConfigureAwait(false))
                     _keys.Add(_keyOf(existing));
             }
-            if (!_keys.Add(_keyOf(record)))
+            var key = _keyOf(record);
+            if (_keys.Contains(key))
                 return false;
-
-            var dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            await File.AppendAllTextAsync(_path, JsonSerializer.Serialize(record, JsonOptions) + Environment.NewLine,
-                Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            await JsonlFile.AppendAsync(_path, record, cancellationToken).ConfigureAwait(false);
+            _keys.Add(key);   // once it is written: a write that failed can be tried again
             return true;
         }
         finally
@@ -240,16 +228,5 @@ internal sealed class JsonlKeyedLog<T, TKey> where T : class
         }
     }
 
-    public async IAsyncEnumerable<T> ReadAllAsync([EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        if (!File.Exists(_path))
-            yield break;
-        await foreach (var line in File.ReadLinesAsync(_path, cancellationToken).ConfigureAwait(false))
-        {
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-            if (JsonSerializer.Deserialize<T>(line, JsonOptions) is { } record)
-                yield return record;
-        }
-    }
+    public IAsyncEnumerable<T> ReadAllAsync(CancellationToken cancellationToken) => JsonlFile.ReadAsync<T>(_path, cancellationToken);
 }

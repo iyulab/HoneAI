@@ -55,6 +55,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 - **Under an expired policy, a must-catch decision the tier missed was counted as one it caught.** The tier's answer was held back and the decision went up, so it read as sent up. It is
   recorded as in shadow now, and the answer above checks it.
+- **A line cut short in a file of rechecks, planted items or pooled items stopped every read of it** with a `JsonException` (`JsonlRecheckStore`, `JsonlSentUpRecheckStore`, `JsonlPlantStore`,
+  `JsonlRecheckPoolStore`). It is skipped, as in the other files, and the next line starts on its own. New files start without a byte order mark, and a write that failed can be tried again.
 - **On a ladder of three tiers, the teacher's recheck is no longer dropped when the middle tier's came first.** The order the README showed lost it: both stores kept
   the first record of a decision, so a shadow tier whose slice names its teacher stayed at `effective sample 0` and was never released.
 - **Work declared `NothingMustBeCaught` can name its teacher.** The close asked for a qualification such work cannot show, so the README said to name none, and

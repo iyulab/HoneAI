@@ -250,6 +250,34 @@ public class TeacherLedgerTests
         Assert.Equal("consensus", record.TruthSource);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(40)]
+    public async Task ALineCutShort_IsSkipped_AndTheNextStartsOnItsOwn(int missing)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"honeai-plants-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            var store = new JsonlPlantStore(path);
+            await store.AppendAsync(Plant("p1", true, PlantOutcome.Correct, true));
+            await store.AppendAsync(Plant("p2", true, PlantOutcome.Correct, true));
+            var bytes = await File.ReadAllBytesAsync(path);
+            Assert.Equal((byte)'{', bytes[0]);   // no byte order mark: the first line is JSON for any reader
+            await File.WriteAllBytesAsync(path, bytes[..^(missing + 1)]);
+
+            var again = new JsonlPlantStore(path);
+            Assert.True(await again.AppendAsync(Plant("p2", true, PlantOutcome.Correct, true)));
+            var read = new List<string>();
+            await foreach (var plant in again.ReadAsync("teacher", DateTimeOffset.MinValue, DateTimeOffset.MaxValue))
+                read.Add(plant.PlantId);
+            Assert.Equal(["p1", "p2"], read);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task PlantStores_RecordOncePerPlantTierAndJudge_AndReadByJudgedTime()
     {
