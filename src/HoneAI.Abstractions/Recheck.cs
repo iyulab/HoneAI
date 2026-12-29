@@ -334,6 +334,21 @@ public sealed record LedgerCell
     /// </summary>
     public double? MissRateLower { get; init; }
 
+    /// <summary>
+    /// Lower bound, at the ledger's confidence, on the chance that the tier misses the next must-catch decision — where
+    /// <see cref="MissRateLower"/> bounds the share missed in this window. Everything rechecked, one missed and four caught, the share
+    /// missed is 0.20 whatever the confidence, and this says 0.01. Null under the same conditions as <see cref="MissRate"/>; 0 when no miss was seen.
+    /// <para>
+    /// An exact one-sided binomial bound on the misses among the must-catch decisions seen, a failed recheck counted as no miss, corrected for
+    /// settled decisions being seen at the largest π of the window and sent-up ones at the smallest. Where records name a bundle
+    /// (<see cref="RecheckRecord.BundleKey"/>) the bundles are counted too, each by the share of its must-catch decisions that was missed, and the
+    /// smaller of the two bounds is given: four photographs of one part, all missed, are one miss. Like
+    /// <see cref="MissRateUpperAhead"/> it does not cover a change in the work within the window: misses that began late in it are
+    /// weighed against the catches from before.
+    /// </para>
+    /// </summary>
+    public double? MissRateLowerAhead { get; init; }
+
     /// <summary>The confidence the interval and the bound are stated at.</summary>
     public required double Confidence { get; init; }
 

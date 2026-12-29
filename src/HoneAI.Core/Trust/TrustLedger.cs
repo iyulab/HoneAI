@@ -255,6 +255,19 @@ public static class TrustLedger
         if (bundled is { } byBundle && !(missRateUpperAhead > byBundle.Bound))
             missRateUpperAhead = byBundle.Bound;
 
+        // The other way for the lower bound: a failed recheck is no miss, and a failed one of a sent-up decision may have been a catch.
+        double? missRateLowerAhead = null;
+        if (missRate is not null)
+        {
+            var failedUp = sentUpWindow?.Count(r => r.UpperFailed) ?? 0;
+            missRateLowerAhead = misses.Count == 0 ? 0 : OddsTurnedBack(
+                Math.Min(
+                    TeacherLedger.ClopperPearsonLower(Copies(misses), Copies(misses) + seenAsCaught + failedUp, 1 - confidence),
+                    BundledMissedShareLower(misses, sentUpWindow, seenAsCaught, 1 - confidence)),
+                settledPi: window.Max(r => r.Probability),
+                sentUpPi: sentUpWindow is { Count: > 0 } ? sentUpWindow.Min(r => r.Probability) : 1);
+        }
+
         return new LedgerCell
         {
             TierId = tierId,
@@ -276,6 +289,7 @@ public static class TrustLedger
             MustCatchBundles = bundled?.Bundles,
             MissesUpper = missesUpperCount,
             MissRateLower = missRateLower,
+            MissRateLowerAhead = missRateLowerAhead,
             Confidence = confidence,
             ConfidenceRankAuc = ConfidenceRankAuc(answered),
         };
@@ -288,8 +302,43 @@ public static class TrustLedger
         if (missed + caught == 0)
             return null;
         var caughtShare = TeacherLedger.ClopperPearsonLower(caught, missed + caught, alpha);
-        var missedShare = 1 - caughtShare;
-        return missedShare * sentUpPi / (missedShare * sentUpPi + caughtShare * settledPi);
+        return OddsTurnedBack(1 - caughtShare, settledPi, sentUpPi);
+    }
+
+    // The chance of a miss from the share of misses among the must-catch decisions seen, when the settled ones are seen at one rate and the sent-up at another.
+    private static double OddsTurnedBack(double missedShare, double settledPi, double sentUpPi)
+        => missedShare * sentUpPi / (missedShare * sentUpPi + (1 - missedShare) * settledPi);
+
+    // The least share of misses that the bundles seen allow, each bundle an observation between 0 (all caught) and 1 (all missed). Of all such
+    // observations with one mean the all-or-nothing ones spread most, so the binomial bound holds for the others. Bundles of different sizes count as
+    // Kish's number of them; what is not whole is rounded towards fewer misses among more bundles. 1 where no bundle repeats: the bound on decisions says it all.
+    private static double BundledMissedShareLower(List<RecheckRecord> misses, List<SentUpRecheck>? sentUp, int caught, double alpha)
+    {
+        var sizes = new Dictionary<string, int>(StringComparer.Ordinal);
+        long sumSquares = 0;
+        foreach (var r in misses)
+        {
+            if (r.BundleKey is null) sumSquares += r.Count;
+            else sizes[r.BundleKey] = sizes.GetValueOrDefault(r.BundleKey) + r.Count;
+        }
+        if (sentUp is null)
+            sumSquares += caught;
+        else
+        {
+            foreach (var r in sentUp.Where(r => r.UpperMustCatch || r.UpperFailed))
+            {
+                if (r.BundleKey is null) sumSquares++;
+                else sizes[r.BundleKey] = sizes.GetValueOrDefault(r.BundleKey) + 1;
+            }
+            caught = sentUp.Count(r => r.UpperMustCatch || r.UpperFailed);
+        }
+        if (sizes.Values.All(n => n == 1))
+            return 1;
+        sumSquares += sizes.Values.Sum(n => (long)n * n);
+        var missed = Copies(misses);
+        double seen = missed + caught;
+        var bundles = seen * seen / sumSquares;
+        return TeacherLedger.ClopperPearsonLower((int)Math.Floor(missed / seen * bundles + 1e-9), (int)Math.Ceiling(bundles - 1e-9), alpha);
     }
 
     // The chance q that a bundle holding a must-catch decision has one missed. A missed bundle is seen as missed at π or more (one of its misses

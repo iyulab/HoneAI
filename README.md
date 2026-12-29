@@ -260,6 +260,13 @@ one order. Keep `RecheckRecords.SentUpCaught(decision, policy, bundleKey)` in th
 bundle on the rechecks. `MissRateUpperAhead` then counts parts and not photographs, a part with one photograph missed being a missed part:
 ten parts caught in forty photographs bound the miss rate at 0.26, not at 0.07.
 
+**When one miss should not put a tier back.** Where everything settled is rechecked, one miss beside four catches is a share of 0.20, over a limit of 0.10, and the
+tier goes back to shadow; in short windows that happens to tiers that keep their limit. `LifecyclePolicy.TightenOnMissRateAhead` puts a tier back only when a rate over
+the limit is shown for decisions to come (`LedgerCell.MissRateLowerAhead`): three misses beside four catches. Name the bundles where decisions come in them, or four
+photographs of one missed part count as four misses. In a simulation of 50 parts a week, a tenth of them defective, limit 0.10, looked at weekly in four-week windows, a tier
+missing 5 % was put back 5.6 times a year without it and 0.02 times with it; a tier that got worse, to 40 %, was put back after 1.4 weeks and 2.8 missed parts without it, and after 3.5 weeks and 7.0 with it. Leave it
+off where those misses cost more than the extra questions. A stable tier goes back to active on the first miss either way.
+
 **A ladder of three tiers or more.** Two things a close does not do for you:
 
 - *Who judged the rechecks.* The lowest tier's shadow answers are compared with whatever tier settled the decision. While a middle tier settles,

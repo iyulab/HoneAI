@@ -15,6 +15,10 @@ All notable changes to HoneAI are documented here. The format follows
   limit takes 29 parts. A part with one photograph missed is a missed part. **To get it, give the caught decisions as records instead of a count**:
   `RecheckRecords.SentUpCaught(decision, policy, bundleKey)`, kept in an `ISentUpRecheckStore`, with `SentUpSampled` on the slice. A count is read as before.
 - `PoolItem.BundleKey` carries a bundle through the recheck pool to the ledger; pooled rechecks could not name one.
+- **A tier can be put back only when a miss rate over the limit is shown for decisions to come** (`LifecyclePolicy.TightenOnMissRateAhead`, read from the new
+  `LedgerCell.MissRateLowerAhead`). The window's own share put a tier back on one miss beside four catches, so in short windows a tier within its limit was put back again and again: 5.6 times a
+  year in a simulation, 0.02 with this on. **It is off unless set**, and costs time where a tier did get worse: 7.0 defective parts missed before it was put back, instead of 2.8. The README says when to
+  use it.
 - **A conversation that comes close to the model's window goes on.** The agent sends its older part summarized (one more model request when that happens); before, every turn after the
   window was full failed. Set `ModelId`, or the new `MloopAgentOptions.MaxContextTokens` for a model whose id does not tell its window. A shorter conversation is sent as before.
 

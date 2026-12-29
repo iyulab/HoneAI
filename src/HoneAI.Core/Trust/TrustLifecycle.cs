@@ -46,9 +46,22 @@ public sealed record LifecyclePolicy
     /// the price is evidence: with no miss seen, 29 must-catch decisions in a window for a limit of 0.10, 59 for 0.05, 149 for
     /// 0.02 — that many bundles, where the sent-up decisions are records that name theirs (<see cref="SentUpRecheck.BundleKey"/>). Where a window holds fewer nothing is released; gather more in one (<c>WindowSlice.WindowCloses</c>). It
     /// applies where a release is judged on the miss rate, so not to one within <see cref="TrustTargets.HiddenMustCatchLimit"/> or to
-    /// work declared <see cref="TrustTargets.NothingMustBeCaught"/>. Tightening is unchanged.
+    /// work declared <see cref="TrustTargets.NothingMustBeCaught"/>. Tightening is unchanged (<see cref="TightenOnMissRateAhead"/>).
     /// </remarks>
     public bool ReleaseOnMissRateAhead { get; init; }
+
+    /// <summary>
+    /// Whether a tier is put back to shadow on its miss rate only when a rate over the limit is shown for decisions not yet made
+    /// (<see cref="LedgerCell.MissRateLowerAhead"/>), not when the window alone went over it (<see cref="LedgerCell.MissRateLower"/>). Off unless set.
+    /// </summary>
+    /// <remarks>
+    /// Where every settled decision is rechecked, or a miss was seen at a recheck probability of 1, the window's bound is the share seen: early in a window,
+    /// or in a short one, a single miss among a few catches is over the limit, and a tier that keeps its limit is put back again and again. With this on, one
+    /// miss among few catches is not enough, and the price is time: a tier that did get worse goes on missing until it shows. With a limit
+    /// of 0.10 and no catch, two misses show it; beside four catches, three. A stable tier still falls back to active on the first miss seen, an active one's run toward stable
+    /// still starts over, and low agreement still puts a tier back. It applies to the looks between closes and to the close alike.
+    /// </remarks>
+    public bool TightenOnMissRateAhead { get; init; }
 
     /// <summary>
     /// Whether a release may take effect without a person. Off until the consumer's shadow
@@ -139,8 +152,8 @@ public sealed record LiveSignals(
 /// running cell again and again inflates a fixed-confidence bound's error, so the cell passed in
 /// should be computed at a stricter confidence than release uses — a union bound over the looks
 /// standing in for a confidence sequence. A new tier version → shadow, or active when it was shown
-/// no worse than the old one (<see cref="LiveSignals.VersionProvenNoWorse"/>). A must-catch miss shown
-/// above m, or agreement shown under p0 − ε → shadow. A single seen miss, agreement shown under p0,
+/// no worse than the old one (<see cref="LiveSignals.VersionProvenNoWorse"/>). A must-catch miss rate shown
+/// above m (the window's own, or with <see cref="LifecyclePolicy.TightenOnMissRateAhead"/> the one for decisions to come), or agreement shown under p0 − ε → shadow. A single seen miss, agreement shown under p0,
 /// or drifted inputs → stable falls back to active, where it is rechecked at the active rate.
 /// </para>
 /// </remarks>
@@ -218,8 +231,10 @@ public static class TrustLifecycle
                 return Stay(standing with { PassingWindows = 0 }, lost + "; the run toward stable starts over");
         }
 
-        if (running.MissRateLower > m)
-            return Tightening(standing, new SliceStanding(TrustState.Shadow, now, standing.TierVersion), $"must-catch miss rate shown above {m:P1} (lower bound {running.MissRateLower:P1})");
+        var missRateLower = policy.TightenOnMissRateAhead ? running.MissRateLowerAhead : running.MissRateLower;
+        if (missRateLower > m)
+            return Tightening(standing, new SliceStanding(TrustState.Shadow, now, standing.TierVersion),
+                $"must-catch miss rate shown above {m:P1}{(policy.TightenOnMissRateAhead ? " for decisions to come" : "")} (lower bound {missRateLower:P1})");
         if (running.AgreementUpper < p0 - policy.Margin)
             return Tightening(standing, new SliceStanding(TrustState.Shadow, now, standing.TierVersion), $"agreement shown under {p0 - policy.Margin:P1} (upper bound {running.AgreementUpper:P1})");
 

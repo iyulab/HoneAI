@@ -85,6 +85,7 @@ public static partial class WindowClose
     /// left to the close: the rechecks carry no version, so the running window cannot tell the versions apart. A seen must-catch miss whose
     /// recheck probability is 1 is counted exactly, so its miss-rate lower bound is 1/(1 + caught) at any confidence: early in a window, with
     /// few decisions caught, one such miss demotes the slice to shadow — as the close would on the same evidence, only sooner, and so more often.
+    /// <see cref="LifecyclePolicy.TightenOnMissRateAhead"/> asks for a rate over the limit to be shown for decisions to come instead.
     /// </remarks>
     /// <param name="input">What the look reads besides the evidence.</param>
     /// <param name="records">The evidence of the running window. <see cref="WindowRecords.PreviousRechecks"/> is not read.</param>
