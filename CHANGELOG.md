@@ -13,7 +13,7 @@ All notable changes to HoneAI are documented here. The format follows
   the server while a program ran settled decisions on the standing of the one it replaced. The close counts only the rechecks of the version it judges (`RecheckRecord.TierVersion`,
   `SentUpRecheck.TierVersion`), and **reads that version from them when `WindowSlice.TierVersion` is left out**, which is the way for a model behind a server.
 - **`MLoopJudge`**: a classification model behind `mloop serve` as a tier in one line. It gives every answer the version that made it (`MLoopModel.Version`, `exp-002@1f0c9a7be2d4`), keeps the id
-  MLoop logged it under (`JudgeVerdict.Annotations`), and when the server cannot answer it abstains with a reason a person can act on.
+  MLoop logged it under (`JudgeVerdict.Annotations`), and when the server cannot answer it abstains with a reason a person can act on. A server that was not reached is asked again after five seconds (`PauseAfterFailure`), not for every decision.
 - **One save is the whole close.** The kept state holds the snapshot in force (`WindowCloseState.InForce`), what the last close judged and on which numbers (`LastClose`, `SliceOutcome.Window`) and what
   a person said (`Decided`). A process stopped during a close has closed nothing, and one stopped after it has lost nothing.
 - **[`examples/first-adoption`](examples/first-adoption/README.md)**: the whole loop as a small console program to copy and change. A model served by MLoop below a judge you trust, week by week: decide,

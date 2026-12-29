@@ -19,6 +19,11 @@ namespace HoneAI.Routing;
 /// limit reached — so a decision goes up and the record tells it from one the model was not allowed to settle. A mistake in the
 /// row itself (400) abstains with what the server said. The id MLoop logged the prediction under is kept with the verdict
 /// (<see cref="MLoopFeedbackSink{TValue}.PredictionIdAnnotation"/>), for feedback.
+/// <para>
+/// After a call that did not reach the server or got no answer in time, the server is not asked again for <see cref="PauseAfterFailure"/>: the judge abstains
+/// at once with the same reason. Finding out costs seconds each time (a refused connection takes about two on Windows, a silent server the whole
+/// time-out), and a program with a thousand decisions to route would pay them a thousand times.
+/// </para>
 /// </remarks>
 /// <typeparam name="TInput">What is judged.</typeparam>
 public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
@@ -28,6 +33,7 @@ public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
 
     private readonly IMLoopClient _client;
     private readonly Func<TInput, MLoopPredictionRequest> _requestOf;
+    private Silence? _silence;
 
     /// <param name="client">The MLoop server.</param>
     /// <param name="requestOf">The row the model reads, and the model asked when it is not the default one.</param>
@@ -44,9 +50,18 @@ public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
     /// <summary>The tier. Its version is <see cref="NotAnswered"/>; a decision carries the version that answered.</summary>
     public Tier Tier { get; }
 
+    /// <summary>How long the server is left alone after it could not be reached or did not answer in time. Default 5 seconds; zero asks it every time.</summary>
+    public TimeSpan PauseAfterFailure { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Time source for <see cref="PauseAfterFailure"/>. Defaults to the system's.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <inheritdoc />
     public async ValueTask<JudgeVerdict<string>> JudgeAsync(TInput input, JudgeContext context, CancellationToken cancellationToken = default)
     {
+        if (Volatile.Read(ref _silence) is { } silence && Clock.GetElapsedTime(silence.Since) < PauseAfterFailure)
+            return JudgeVerdict<string>.Abstain(silence.Reason);
+
         ITracedPrediction<MLoopPredictionResult> answer;
         try
         {
@@ -54,11 +69,11 @@ public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
         }
         catch (HttpRequestException)
         {
-            return JudgeVerdict<string>.Abstain("MLoop could not be reached: is `mloop serve` running at the address given?");
+            return Silent("MLoop could not be reached: is `mloop serve` running at the address given?");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return JudgeVerdict<string>.Abstain("MLoop did not answer in time");
+            return Silent("MLoop did not answer in time");
         }
         catch (MLoopClientException refused)
         {
@@ -74,6 +89,14 @@ public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
                 ? new Dictionary<string, string> { [MLoopFeedbackSink<string>.PredictionIdAnnotation] = id }
                 : null);
     }
+
+    private JudgeVerdict<string> Silent(string reason)
+    {
+        Volatile.Write(ref _silence, new Silence(Clock.GetTimestamp(), reason));
+        return JudgeVerdict<string>.Abstain(reason);
+    }
+
+    private sealed record Silence(long Since, string Reason);
 
     private static string Refusal(MLoopClientException refused) => refused.StatusCode switch
     {

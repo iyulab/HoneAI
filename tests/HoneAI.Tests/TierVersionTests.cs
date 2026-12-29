@@ -278,6 +278,33 @@ public sealed class TierVersionTests : IDisposable
     }
 
     [Fact]
+    public async Task AServerThatWasNotReached_IsLeftAloneForAWhile_AndThenAskedAgain()
+    {
+        var asked = new Answers(null, "");
+        var clock = new HandClock();
+        var judge = new MLoopJudge<int>(new HttpMLoopClient(new HttpClient(asked) { BaseAddress = new Uri("http://localhost:5000/") }),
+            n => new MLoopPredictionRequest(new Dictionary<string, object?> { ["x"] = n }))
+        { Clock = clock };
+        var context = new JudgeContext { DecisionId = "d", SliceKey = "s" };
+
+        var first = await judge.JudgeAsync(1, context);
+        clock.Now += TimeSpan.FromSeconds(4).Ticks;
+        var second = await judge.JudgeAsync(2, context);
+        Assert.Equal((1, first.Rationale), (asked.Calls, second.Rationale));
+
+        clock.Now += TimeSpan.FromSeconds(1).Ticks;
+        await judge.JudgeAsync(3, context);
+        Assert.Equal(2, asked.Calls);
+    }
+
+    private sealed class HandClock : TimeProvider
+    {
+        public long Now;
+        public override long GetTimestamp() => Now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    }
+
+    [Fact]
     public async Task AnAnswerOfAServedModel_CarriesItsVersionAndTheIdOfThePrediction()
     {
         const string body = """{"experimentId":"exp-007","modelSha256":"0123456789abcdef0123","predictions":[{"predictedLabel":"defect","confidence":0.8,"predictionId":"p-1"}]}""";
@@ -294,8 +321,10 @@ public sealed class TierVersionTests : IDisposable
 
     private sealed class Answers(HttpStatusCode? status, string body) : HttpMessageHandler
     {
+        public int Calls;
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => status is { } code
+            => Interlocked.Increment(ref Calls) > 0 && status is { } code
                 ? Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") })
                 : throw new HttpRequestException("Connection refused (localhost:5000)");
     }
