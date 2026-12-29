@@ -25,6 +25,7 @@ cd parts
 mloop train datasets/train.csv --label result --time 30
 # The server. By default it answers 600 requests a minute; a loop asks one for every decision, so the limit is taken off.
 Serve__RateLimit__PermitsPerMinute=0 mloop serve --port 5000 > serve.log 2>&1 &
+curl -s -w '\n' --retry 30 --retry-delay 1 --retry-connrefused http://localhost:5000/health      # answers once the server is up; if not, see serve.log
 export MLOOP_TOKEN=$(mloop token --quiet --expires-hours 8760)      # the program reads the token here; it is in no file
 cd ../my-loop
 
@@ -180,6 +181,7 @@ cd parts
 mloop train datasets/train.csv --label result --time 30
 $env:Serve__RateLimit__PermitsPerMinute = "0"
 Start-Process mloop -ArgumentList "serve","--port","5000" -WindowStyle Hidden
+curl.exe -s --retry 30 --retry-delay 1 --retry-connrefused http://localhost:5000/health
 $env:MLOOP_TOKEN = mloop token --quiet --expires-hours 8760
 cd ..\my-loop
 dotnet publish -o app

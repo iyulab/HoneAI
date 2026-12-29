@@ -19,6 +19,7 @@ def main():
     a.add_argument('--work')
     o = a.parse_args()
     work = os.path.abspath(o.work or tempfile.mkdtemp(prefix='first-adoption-'))
+    os.makedirs(work, exist_ok=True)
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = str(s.getsockname()[1])
@@ -38,7 +39,7 @@ def main():
     swap('cp -r HoneAI/examples/first-adoption my-loop', f'mkdir my-loop && (cd "{EXAMPLE}" && tar --exclude bin --exclude obj --exclude app --exclude record -cf - .) | tar -xf - -C my-loop')
     swap('dotnet publish -o app', f'sed -i.bak s/:5000/:{port}/ settings.json && dotnet publish -o app --source "{os.path.abspath(o.feed)}" --source https://api.nuget.org/v3/index.json')
     swap('--port 5000', f'--port {port}')
-    swap('export MLOOP_TOKEN', f'for i in $(seq 120); do curl -s localhost:{port}/health > /dev/null && break; sleep 0.5; done\nexport MLOOP_TOKEN')
+    swap('http://localhost:5000/health', f'http://localhost:{port}/health')
     # The tool and an unpublished package stay out of the machine's own places.
     env = {**os.environ, 'PATH': os.path.dirname(os.path.abspath(o.mloop)) + os.pathsep + os.environ['PATH'], 'NUGET_PACKAGES': os.path.join(work, 'packages'), 'NO_COLOR': '1'}
     shell = subprocess.Popen(['bash', '-c', 'set -eo pipefail\n' + script + '\napp/loop report --json > ../report.json\napp/loop line a --json > ../line-a.json\n'],
