@@ -97,6 +97,7 @@ public class WindowCloseSentUpTests
                 TierId = "ml",
                 SliceKey = "s",
                 SentUp = sentUp,
+                BundleKey = "b-" + id,
                 DecidedAt = InWindow,
                 Probability = 0.2,
                 InputRef = id,
@@ -117,6 +118,8 @@ public class WindowCloseSentUpTests
         }
         var account = await RecheckPool.AccountAsync(pool, Now - Window, Now, Now.AddDays(1));
         Assert.True(account.Closed);
+        Assert.All(account.Records, r => Assert.Equal("b-" + r.DecisionId, r.BundleKey));
+        Assert.All(account.SentUp, r => Assert.Equal("b-" + r.DecisionId, r.BundleKey));
 
         var path = Path.Combine(Path.GetTempPath(), $"honeai-sentup-{Guid.NewGuid():N}.jsonl");
         try

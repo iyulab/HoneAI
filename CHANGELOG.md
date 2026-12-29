@@ -10,11 +10,18 @@ All notable changes to HoneAI are documented here. The format follows
 
 - **mloop-mcp can be started without your app's keys** (`McpMloopToolProvider`, `withheldEnvironmentVariables`). The process inherited every environment variable of the
   app, a model provider's key included, though it calls no model. **Name the variables that hold your keys**; unless you do, it is as before.
+- **The miss rate for decisions to come counts bundles, where the sent-up decisions name theirs** (`SentUpRecheck.BundleKey`). Ten defective parts photographed four times and
+  all caught were read as forty catches: `MissRateUpperAhead` said 0.072, and `ReleaseOnMissRateAhead` released at a limit of 0.10. It says 0.26 now (`MustCatchBundles` 10), and that
+  limit takes 29 parts. A part with one photograph missed is a missed part. **To get it, give the caught decisions as records instead of a count**:
+  `RecheckRecords.SentUpCaught(decision, policy, bundleKey)`, kept in an `ISentUpRecheckStore`, with `SentUpSampled` on the slice. A count is read as before.
+- `PoolItem.BundleKey` carries a bundle through the recheck pool to the ledger; pooled rechecks could not name one.
 - **A conversation that comes close to the model's window goes on.** The agent sends its older part summarized (one more model request when that happens); before, every turn after the
   window was full failed. Set `ModelId`, or the new `MloopAgentOptions.MaxContextTokens` for a model whose id does not tell its window. A shorter conversation is sent as before.
 
 ### Changed
 
+- Where every sent-up decision was judged and they are given as records (all at probability 1), the bounds of the miss rate are those of giving their count. They were wider when
+  the settled decisions were sampled, as if the caught had been sampled too.
 - Requires IronHive.Agent 0.105.0 (was 0.103.0). A turn whose tool call was cut off at `MaxTokens` ends with the stop reason `OutputLimit` (was `ToolTerminated`), and a call that brings the same
   result a third time is refused once before it ends the turn.
 

@@ -61,6 +61,9 @@ public sealed record PoolItem
     /// <summary>When the decision was made — windows are assigned by this.</summary>
     public required DateTimeOffset DecidedAt { get; init; }
 
+    /// <summary>What the decision was made together with, carried to its ledger record (<see cref="RecheckRecord.BundleKey"/>). Null when it stands alone.</summary>
+    public string? BundleKey { get; init; }
+
     /// <summary>The probability π the decision was drawn with.</summary>
     public required double Probability { get; init; }
 

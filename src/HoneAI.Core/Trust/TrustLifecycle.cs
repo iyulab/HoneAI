@@ -44,7 +44,7 @@ public sealed record LifecyclePolicy
     /// In shadow every decision is rechecked, so the window's bound is the share seen: a tier whose true miss rate is a little over
     /// the limit keeps within it in many windows and is released. With this on it has to show the limit as it shows the agreement, and
     /// the price is evidence: with no miss seen, 29 must-catch decisions in a window for a limit of 0.10, 59 for 0.05, 149 for
-    /// 0.02. Where a window holds fewer nothing is released; gather more in one (<c>WindowSlice.WindowCloses</c>). It
+    /// 0.02 — that many bundles, where the sent-up decisions are records that name theirs (<see cref="SentUpRecheck.BundleKey"/>). Where a window holds fewer nothing is released; gather more in one (<c>WindowSlice.WindowCloses</c>). It
     /// applies where a release is judged on the miss rate, so not to one within <see cref="TrustTargets.HiddenMustCatchLimit"/> or to
     /// work declared <see cref="TrustTargets.NothingMustBeCaught"/>. Tightening is unchanged.
     /// </remarks>
@@ -284,7 +284,7 @@ public static class TrustLifecycle
                         : $"miss rate upper bound {window.MissRateUpper:P1} is over {policy.Targets.MissLimit:P1}, and the hidden must-catch count {window.MissesUpper:F1} is over {limit:F1}";
             if (policy.ReleaseOnMissRateAhead && !(window.MissRateUpperAhead <= policy.Targets.MissLimit))
                 return $"the miss rate within {policy.Targets.MissLimit:P1} is not shown for decisions to come (upper bound {window.MissRateUpperAhead:P1}, " +
-                       $"from {window.Caught} caught and {window.MissesEstimated:F1} missed); a longer window gathers more must-catch decisions";
+                       $"from {window.Caught} caught and {window.MissesEstimated:F1} missed{(window.MustCatchBundles is { } bundles ? $", in {bundles} bundles" : "")}); a longer window gathers more must-catch decisions";
         }
         if (!teacherQualified)
             return "the tier above is not qualified to teach" + (policy.Targets.NothingMustBeCaught

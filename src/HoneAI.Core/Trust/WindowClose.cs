@@ -60,6 +60,10 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// is a sample that saw nothing, not a count of zero. It is a property of how the slice is judged, so it is declared and
     /// not inferred from whether records turned up — and records for a slice that does not declare it are refused rather
     /// than left out.
+    /// <para>
+    /// Declare it as well where the tier above judges them all and they are given as records at probability 1
+    /// (<see cref="RecheckRecords.SentUpCaught{TValue}"/>), so that each can name its bundle: the bounds are those of the count.
+    /// </para>
     /// </summary>
     public bool SentUpSampled { get; init; }
 

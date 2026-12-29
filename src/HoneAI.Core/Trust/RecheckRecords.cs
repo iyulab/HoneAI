@@ -162,4 +162,31 @@ public static class RecheckRecords
             .Select(s => s.Tier.Id)
             .ToList();
     }
+
+    /// <summary>
+    /// The same decisions as <see cref="CaughtBy{TValue}"/>, as records that can name what they were made together with: one per tier that sent up
+    /// a decision settled with a must-catch value, at probability 1. Give them as the window's sent-up records in place of the count where
+    /// decisions come in bundles (<see cref="SentUpRecheck.BundleKey"/>) — a count cannot tell forty parts caught from ten photographed four times.
+    /// </summary>
+    public static IReadOnlyList<SentUpRecheck> SentUpCaught<TValue>(
+        RoutedDecision<TValue> decision, ISettlementPolicy<TValue> policy, string? bundleKey = null)
+    {
+        var caughtBy = CaughtBy(decision, policy);
+        if (caughtBy.Count == 0)
+            return [];
+        var provenance = decision.Prediction.Provenance;
+        return caughtBy
+            .Select(tier => new SentUpRecheck
+            {
+                DecisionId = decision.DecisionId,
+                TierId = tier,
+                SliceKey = provenance.SliceKey ?? "",
+                DecidedAt = decision.DecidedAt,
+                Probability = 1.0,
+                UpperMustCatch = true,
+                CheckedBy = provenance.TierId,
+                BundleKey = bundleKey,
+            })
+            .ToList();
+    }
 }

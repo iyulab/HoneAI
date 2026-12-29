@@ -255,6 +255,11 @@ those only by sample — one queue over settled and sent-up decisions alike (`Po
 store to the closer. The slice is then computed from the sample, an empty one included; passing the seen ones as
 `Caught` instead would weight the misses by 1/π and not the confirmations.
 
+Declare it too where the tier above judges them all but decisions come in bundles — several photographs of one part, the lines of
+one order. Keep `RecheckRecords.SentUpCaught(decision, policy, bundleKey)` in that store instead of adding up `CaughtBy`, and name the same
+bundle on the rechecks. `MissRateUpperAhead` then counts parts and not photographs, a part with one photograph missed being a missed part:
+ten parts caught in forty photographs bound the miss rate at 0.26, not at 0.07.
+
 **A ladder of three tiers or more.** Two things a close does not do for you:
 
 - *Who judged the rechecks.* The lowest tier's shadow answers are compared with whatever tier settled the decision. While a middle tier settles,

@@ -144,6 +144,13 @@ public sealed record SentUpRecheck
 
     /// <summary>The checker did not see that the tier sent the decision up, nor its answer. Blind by default; a sighted one is not counted.</summary>
     public bool Blind { get; init; } = true;
+
+    /// <summary>
+    /// What this decision was made together with — the same key as the settled decisions of that bundle carry
+    /// (<see cref="RecheckRecord.BundleKey"/>). With it <see cref="LedgerCell.MissRateUpperAhead"/> counts bundles: four photographs of one
+    /// part, all sent up and confirmed, are one part caught. Null when the decision stands alone.
+    /// </summary>
+    public string? BundleKey { get; init; }
 }
 
 /// <summary>
@@ -291,10 +298,23 @@ public sealed record LedgerCell
     /// An exact one-sided binomial bound on the misses among the must-catch decisions seen, every failed recheck of a settled one
     /// counted as a miss, corrected for settled decisions being seen at the smallest π of the window and sent-up ones at the
     /// largest. It takes the decisions as independent draws of the same kind of work: it does not cover a change in the
-    /// work, and is too narrow where must-catch decisions come in bundles that are missed together.
+    /// work, and is too narrow where must-catch decisions come in bundles that are missed together — unless the records say so.
+    /// </para>
+    /// <para>
+    /// Where the sent-up decisions come as records that name their bundles (<see cref="SentUpRecheck.BundleKey"/>), it also covers the chance
+    /// that the next bundle holding a must-catch decision has one missed: a bundle with any miss seen is a missed bundle, one with only
+    /// caught decisions is a caught one, and the larger of the two bounds is given. Everything rechecked and none missed, 0.10 then takes 29
+    /// <i>bundles</i> (<see cref="MustCatchBundles"/>). Where settled decisions are rechecked at π below 1 a missed bundle may show only its
+    /// caught decisions, so the bound on bundles is divided by π and is wide at a small one. A caught <i>count</i> names no bundles and leaves the bound on decisions alone.
     /// </para>
     /// </summary>
     public double? MissRateUpperAhead { get; init; }
+
+    /// <summary>
+    /// The bundles <see cref="MissRateUpperAhead"/> was counted over — those with a must-catch decision seen, or a failed recheck. Null when it
+    /// was counted over decisions alone: no sent-up record names a bundle, or no bundle holds more than one decision.
+    /// </summary>
+    public int? MustCatchBundles { get; init; }
 
     /// <summary>
     /// Upper bound on the must-catch decisions the tier settled in the window, at the ledger's confidence — the count

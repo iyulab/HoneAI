@@ -34,7 +34,8 @@ namespace HoneAI.Trust;
 /// above and as caught below). One probability below 1: conditional on the must-catch decisions seen, an exact one-sided
 /// (Clopper–Pearson) bound on the share of them that were settled. Mixed probabilities: each of the two counts is bounded
 /// exactly at half the error level — the misses at the window's smallest π above and its largest below, the caught the
-/// other way round. That last form holds its level but is wide when the probabilities differ a lot; one queue over both
+/// other way round — but where every sent-up decision was judged the caught are a count, not a sample, and the bounds are
+/// those of giving that count. That last form holds its level but is wide when the probabilities differ a lot; one queue over both
 /// kinds, thinned at one rate, keeps one probability. In a Monte Carlo of the three forms the one-sided coverage was 0.97
 /// or more in every case at 95 % confidence, failures included.
 /// </para>
@@ -191,6 +192,16 @@ public static class TrustLedger
         var missesEstimated = misses.Sum(Weight);
         double? missRate = missesEstimated + caught > 0 ? missesEstimated / (missesEstimated + caught) : null;
 
+        // Every sent-up decision judged: the records are a count of the caught that also names them.
+        var sentUpWhole = sentUpWindow is { Count: > 0 } && window.Count > 0 && sentUpWindow.All(r => r.Probability >= 1 - 1e-12);
+        var failedSentUp = 0;
+        if (sentUpWhole)
+        {
+            caught = sentUpWindow!.Count(r => !r.UpperFailed && r.UpperMustCatch);
+            failedSentUp = sentUpWindow!.Count(r => r.UpperFailed);
+            missRate = missesEstimated + caught > 0 ? missesEstimated / (missesEstimated + caught) : null;
+        }
+
         double? missRateUpper = null, missesUpperCount = null;
         if (window.Count > 0)
         {
@@ -206,11 +217,12 @@ public static class TrustLedger
         if (missRate is not null)
         {
             var missesLower = misses.Count == 0 ? 0 : BinomialCountLowerBound(Copies(misses), misses.Max(r => r.Probability), 1 - confidence);
-            missRateLower = missesLower + caught > 0 ? Math.Min(missesLower / (missesLower + caught), missRate.Value) : 0;
+            var caughtMost = caught + failedSentUp;
+            missRateLower = missesLower + caughtMost > 0 ? Math.Min(missesLower / (missesLower + caughtMost), missRate.Value) : 0;
         }
 
         var caughtCount = caught;
-        if (sentUpWindow is not null)
+        if (sentUpWindow is not null && !sentUpWhole)
         {
             var confirmed = sentUpWindow.Where(r => !r.UpperFailed && r.UpperMustCatch).ToList();
             var caughtEstimated = confirmed.Sum(r => 1.0 / r.Probability);
@@ -239,6 +251,9 @@ public static class TrustLedger
             settledPi: window.Count > 0 ? window.Min(r => r.Probability) : 1,
             sentUpPi: sentUpWindow is { Count: > 0 } ? sentUpWindow.Max(r => r.Probability) : 1,
             1 - confidence);
+        var bundled = sentUpWindow is null ? null : BundledMissBoundAhead(window, sentUpWindow, 1 - confidence);
+        if (bundled is { } byBundle && !(missRateUpperAhead > byBundle.Bound))
+            missRateUpperAhead = byBundle.Bound;
 
         return new LedgerCell
         {
@@ -258,6 +273,7 @@ public static class TrustLedger
             MissRate = missRate,
             MissRateUpper = missRateUpper,
             MissRateUpperAhead = missRateUpperAhead,
+            MustCatchBundles = bundled?.Bundles,
             MissesUpper = missesUpperCount,
             MissRateLower = missRateLower,
             Confidence = confidence,
@@ -274,6 +290,35 @@ public static class TrustLedger
         var caughtShare = TeacherLedger.ClopperPearsonLower(caught, missed + caught, alpha);
         var missedShare = 1 - caughtShare;
         return missedShare * sentUpPi / (missedShare * sentUpPi + caughtShare * settledPi);
+    }
+
+    // The chance q that a bundle holding a must-catch decision has one missed. A missed bundle is seen as missed at π or more (one of its misses
+    // was drawn), and otherwise may be seen as caught by its other decisions; a caught one is seen at 1 at most. So of the bundles seen, the
+    // share seen as missed is at least q·π: bound that share exactly, then divide by the smallest π. Null when no bundle repeats among the
+    // records, or no sent-up one is named: then the bound on decisions says it all.
+    private static (double Bound, int Bundles)? BundledMissBoundAhead(List<RecheckRecord> window, List<SentUpRecheck> sentUp, double alpha)
+    {
+        if (sentUp.All(r => r.BundleKey is null))
+            return null;
+        var repeats = window.Select(r => (r.BundleKey, r.Count)).Concat(sentUp.Select(r => (r.BundleKey, Count: 1)))
+            .Where(r => r.BundleKey is not null)
+            .GroupBy(r => r.BundleKey, StringComparer.Ordinal)
+            .Any(g => g.Sum(r => r.Count) > 1);
+        if (!repeats)
+            return null;
+
+        // A record without a key is a bundle of its own — each of the rechecks it stands for.
+        var missedRecords = window.Where(r => r.UpperMustCatch || r.Outcome == RecheckOutcome.UpperFailed).ToList();
+        var missedKeys = missedRecords.Where(r => r.BundleKey is not null).Select(r => r.BundleKey!).ToHashSet(StringComparer.Ordinal);
+        var missed = missedKeys.Count + missedRecords.Where(r => r.BundleKey is null).Sum(r => r.Count);
+        var caughtRecords = sentUp.Where(r => !r.UpperFailed && r.UpperMustCatch).ToList();
+        var caught = caughtRecords.Count(r => r.BundleKey is null)
+                     + caughtRecords.Where(r => r.BundleKey is not null).Select(r => r.BundleKey!).Distinct(StringComparer.Ordinal).Count(k => !missedKeys.Contains(k));
+        if (missed + caught == 0)
+            return null;
+        var missedShare = 1 - TeacherLedger.ClopperPearsonLower(caught, missed + caught, alpha);
+        var settledPi = window.Count > 0 ? window.Min(r => r.Probability) : 1;
+        return (Math.Min(1, missedShare / settledPi), missed + caught);
     }
 
     // The share of the window's must-catch decisions the tier settled, when both the settled and the sent-up ones are seen by

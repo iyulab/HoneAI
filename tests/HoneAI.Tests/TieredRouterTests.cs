@@ -137,6 +137,9 @@ public class TieredRouterTests
 
         // The tier between caught nothing: it would have settled a miss, and its record says so.
         Assert.Equal(new[] { Ml.Id }, RecheckRecords.CaughtBy(decision, Policy));
+        var sentUp = Assert.Single(RecheckRecords.SentUpCaught(decision, Policy, "part-7"));
+        Assert.Equal((decision.DecisionId, Ml.Id, decision.Prediction.Provenance.TierId, 1.0, true, "part-7"),
+            (sentUp.DecisionId, sentUp.TierId, sentUp.CheckedBy, sentUp.Probability, sentUp.UpperMustCatch, sentUp.BundleKey));
         var record = Assert.Single(RecheckRecords.FromShadow(decision, Policy));
         Assert.Equal((Teacher.Id, RecheckOutcome.Disagreed, true, 1.0), (record.TierId, record.Outcome, record.UpperMustCatch, record.Probability));
     }

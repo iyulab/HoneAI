@@ -377,6 +377,7 @@ public static class RecheckPool
         CheckedBy = response.CheckedBy,
         CheckedByVersion = response.CheckedByVersion,
         Blind = true,
+        BundleKey = item.BundleKey,
     };
 
     private static SentUpRecheck SentUpRecord(PoolItem item, PoolResponse response, double reachRate) => new()
@@ -391,5 +392,6 @@ public static class RecheckPool
         CheckedBy = response.CheckedBy,
         CheckedByVersion = response.CheckedByVersion,
         Blind = true,
+        BundleKey = item.BundleKey,
     };
 }
