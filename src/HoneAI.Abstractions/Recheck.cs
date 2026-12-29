@@ -38,6 +38,12 @@ public sealed record RecheckRecord
     /// <summary>The tier that settled the decision (the one being measured).</summary>
     public required string TierId { get; init; }
 
+    /// <summary>
+    /// The version of that tier that answered. A window's close counts only the version it judges, so what one model showed is not
+    /// evidence for the next. Null on records written before it was kept; those are counted for whatever version is judged.
+    /// </summary>
+    public string? TierVersion { get; init; }
+
     /// <summary>The input's slice.</summary>
     public required string SliceKey { get; init; }
 
@@ -120,6 +126,9 @@ public sealed record SentUpRecheck
 
     /// <summary>The tier that sent the decision up (the one being measured).</summary>
     public required string TierId { get; init; }
+
+    /// <summary>The version of that tier that sent it up (<see cref="RecheckRecord.TierVersion"/>).</summary>
+    public string? TierVersion { get; init; }
 
     /// <summary>The input's slice.</summary>
     public required string SliceKey { get; init; }

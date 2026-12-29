@@ -44,6 +44,8 @@ public static class PolicySnapshotJson
                 w.WriteStartObject();
                 w.WriteString("tierId", e.TierId);
                 w.WriteString("sliceKey", e.SliceKey);
+                if (e.TierVersion is { } earnedBy)
+                    w.WriteString("tierVersion", earnedBy);
                 w.WriteString("state", e.State.ToString());
                 if (e.SampleRates is { Count: > 0 } rates)
                 {

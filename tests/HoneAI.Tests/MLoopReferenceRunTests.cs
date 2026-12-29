@@ -18,7 +18,7 @@ namespace HoneAI.Tests;
 
 /// <summary>
 /// The whole loop against a real MLoop server: a model trained by the <c>mloop</c> CLI and served by <c>mloop serve</c> is the lowest
-/// tier, wrapped in a judge over <see cref="HttpMLoopClient"/>. Its answers are routed, checked in shadow against the teacher, recorded,
+/// tier, as <see cref="MLoopJudge{TInput}"/>. Its answers are routed, checked in shadow against the teacher, recorded,
 /// and counted at each window's close; a person approves the release it earns, and the next close's snapshot lets it settle decisions
 /// itself. Every close and approval reopens the JSONL files, as a host that runs once per window does. Runs where <c>HONEAI_MLOOP</c>
 /// names an <c>mloop</c> executable (CI installs the version the client is checked against); skipped elsewhere.
@@ -29,7 +29,7 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
     private static readonly TimeSpan Week = TimeSpan.FromDays(7);
     private const int DecisionsPerWeek = 400;
 
-    private static readonly Tier Model = new() { Id = "model", Kind = JudgeKind.Ml, Version = "exp-001", CostRank = 1 };
+    private const string ModelId = "model";
     private static readonly Tier Teacher = new() { Id = "teacher", Kind = JudgeKind.Llm, Version = "t1", CostRank = 2 };
     private static readonly ISettlementPolicy<string> Settlement = SettlementPolicy.Categorical(["normal"], ["defect"]);
 
@@ -114,11 +114,8 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
         Assert.Equal("parts/1", (await client.PredictAsync(new MLoopPredictionRequest(asked))).Value.InputContractUnchecked?.Trained);
 
         // The tiers: the served model, and a teacher that knows the truth.
-        var model = Judge.From<Part, string>(Model, async (part, _, ct) =>
-        {
-            var answer = await client.PredictAsync(new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1, ["x2"] = part.X2 }, InputContract: "parts/1"), ct);
-            return JudgeVerdict<string>.Answer(LabelOf(answer.Value), answer.Provenance.Confidence);
-        });
+        var model = new MLoopJudge<Part>(client,
+            part => new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1, ["x2"] = part.X2 }, InputContract: "parts/1"));
         var teacher = Judge.From<Part, string>(Teacher, (part, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Answer(part.Truth)));
 
         // The stores a host keeps between runs.
@@ -146,8 +143,8 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
                 var decision = await router.DecideAsync(part);
                 foreach (var record in RecheckRecords.FromShadow(decision, Settlement))
                     await rechecks.AppendAsync(record);
-                caught += RecheckRecords.CaughtBy(decision, Settlement).Count(t => t == Model.Id);
-                if (decision.Prediction.Provenance.TierId == Model.Id)
+                caught += RecheckRecords.CaughtBy(decision, Settlement).Count(t => t == ModelId);
+                if (decision.Prediction.Provenance.TierId == ModelId)
                 {
                     settledByModel++;
                     if (decision.Prediction.Provenance.Sample is { Drawn: true })
@@ -174,7 +171,7 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
 
         async Task<WindowCloseResult> Close(int week, int caught)
         {
-            var slice = new WindowSlice(Model.Id, "line-a", "plant", new SliceTraffic(10_000, 3_000), Model.Version) { TeacherTierId = Teacher.Id, Caught = caught };
+            var slice = new WindowSlice(ModelId, "line-a", "plant", new SliceTraffic(10_000, 3_000)) { TeacherTierId = Teacher.Id, Caught = caught };
             var result = await Closer().CloseAsync(new WindowCloseInput
             {
                 Version = $"line-{week}",
@@ -192,7 +189,7 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
         var w1 = await Route(1);
         Assert.Equal(0, w1.SettledByModel);
         var c1 = await Close(1, w1.Caught);
-        Assert.Equal(TrustState.Shadow, c1.State.Standings[WindowCloseState.Key(Model.Id, "line-a")].State);
+        Assert.Equal(TrustState.Shadow, c1.State.Standings[WindowCloseState.Key(ModelId, "line-a")].State);
 
         // Week 2: the dwell has passed and the model agreed with the teacher — a release waits for a person, who approves it.
         var w2 = await Route(2);
@@ -204,16 +201,11 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
         // Week 3: the close issues a snapshot with the model active — and from then the model settles what it may.
         var w3 = await Route(3);
         var c3 = await Close(3, w3.Caught);
-        Assert.Equal(TrustState.Active, c3.State.Standings[WindowCloseState.Key(Model.Id, "line-a")].State);
+        Assert.Equal(TrustState.Active, c3.State.Standings[WindowCloseState.Key(ModelId, "line-a")].State);
+        Assert.StartsWith("exp-001@", c3.Step.Snapshot.Entries.Single(e => e.TierId == ModelId).TierVersion, StringComparison.Ordinal);
         var w4 = await Route(4);
         Assert.True(w4.SettledByModel > DecisionsPerWeek / 2, $"the model settled {w4.SettledByModel} of {DecisionsPerWeek}");
     }
-
-    // A binary model's answer names its class; the client returns MLoop's outputs as they came.
-    private static string LabelOf(MLoopPredictionResult answer)
-        => answer.Outputs.TryGetValue("predictedLabel", out var label) && label is not null
-            ? label.ToString()!
-            : throw new InvalidOperationException("The answer names no class: " + string.Join(", ", answer.Outputs.Keys));
 
     private static int FreePort()
     {

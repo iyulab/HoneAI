@@ -107,6 +107,12 @@ public sealed record ControllerPolicy(LifecyclePolicy Lifecycle, IssuePolicy Iss
 /// <param name="Grant">The pool's grant, for a stable tier.</param>
 public sealed record SliceOutcome(string TierId, string SliceKey, StandingChange Step, SliceStanding Committed, RecheckRateChoice Need, BudgetGrant? Grant)
 {
+    /// <summary>What the window showed: the ledger cell <see cref="Step"/> was judged on for release.</summary>
+    public LedgerCell? Window { get; init; }
+
+    /// <summary>The cell the tightening was judged on, where it is not <see cref="Window"/> (<see cref="SliceWindow.TightenWindow"/>).</summary>
+    public LedgerCell? TightenWindow { get; init; }
+
     /// <summary>The hold the slice was under (<see cref="SliceFreeze"/>); null when it was not frozen.</summary>
     public SliceFreeze? Freeze { get; init; }
 
@@ -133,7 +139,7 @@ public sealed record ControllerStep(PolicySnapshot Snapshot, IReadOnlyList<Slice
 /// <remarks>
 /// <para>
 /// A release that awaits approval keeps the old standing in the snapshot, and the pool is allocated for that standing; once
-/// approved, the caller commits <see cref="StandingChange.Standing"/> (<see cref="WindowCloser.ApproveAsync"/>) and the next close
+/// approved, the caller commits <see cref="StandingChange.Standing"/> (<see cref="WindowCloser.ApproveAsync(SliceOutcome, CancellationToken)"/>) and the next close
 /// issues it — a snapshot patched between closes would spend rechecks the pool did not allocate. Tightening is committed at once.
 /// </para>
 /// <para>
@@ -229,6 +235,8 @@ public static class TrustController
         var outcomes = judged
             .Select(j => new SliceOutcome(j.Slice.TierId, j.Slice.SliceKey, j.Step, j.Committed, j.Need, grants.GetValueOrDefault((j.Slice.TierId, j.Slice.SliceKey)))
             {
+                Window = j.Slice.Window,
+                TightenWindow = j.Slice.TightenWindow,
                 Freeze = j.Slice.Freeze,
                 Held = j.Held || (j.Slice.Freeze?.MinimumRate is not null && grants.GetValueOrDefault((j.Slice.TierId, j.Slice.SliceKey))?.SetBy == SliceFreeze.RateTerm),
             })

@@ -107,14 +107,34 @@ public sealed record JudgeVerdict<TValue>
     /// </summary>
     public IReadOnlyDictionary<string, string>? Hints { get; private init; }
 
+    /// <summary>
+    /// The version that gave this verdict, for a judge whose version can change while it is asked — a model behind a server answers with
+    /// whatever was promoted last. It stands over <see cref="Tier.Version"/>: a tier settles on the standing of the version that answered, or not
+    /// at all. Null for a judge that is what its tier says.
+    /// </summary>
+    public string? Version { get; private init; }
+
+    /// <summary>What the judge wants kept beside its verdict, such as the id a server logged the answer under. Never passed to another tier.</summary>
+    public IReadOnlyDictionary<string, string>? Annotations { get; private init; }
+
     /// <summary>An answer.</summary>
     public static JudgeVerdict<TValue> Answer(
         TValue value, double? confidence = null, string? rationale = null, IReadOnlyDictionary<string, string>? hints = null,
-        string? judgedBy = null)
-        => new() { Answered = true, Value = value, Confidence = confidence, Rationale = rationale, Hints = hints, JudgedBy = judgedBy };
+        string? judgedBy = null, string? version = null, IReadOnlyDictionary<string, string>? annotations = null)
+        => new()
+        {
+            Answered = true,
+            Value = value,
+            Confidence = confidence,
+            Rationale = rationale,
+            Hints = hints,
+            JudgedBy = judgedBy,
+            Version = version,
+            Annotations = annotations,
+        };
 
     /// <summary>An abstention, with the reason.</summary>
     public static JudgeVerdict<TValue> Abstain(
-        string reason, IReadOnlyDictionary<string, string>? hints = null, string? judgedBy = null)
-        => new() { Answered = false, Rationale = reason, Hints = hints, JudgedBy = judgedBy };
+        string reason, IReadOnlyDictionary<string, string>? hints = null, string? judgedBy = null, string? version = null)
+        => new() { Answered = false, Rationale = reason, Hints = hints, JudgedBy = judgedBy, Version = version };
 }

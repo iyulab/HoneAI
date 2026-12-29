@@ -119,7 +119,21 @@ public sealed record MLoopEmbedding(
 /// </summary>
 /// <param name="ExperimentId">The answering experiment in the server's project; <see langword="null"/> when not reported.</param>
 /// <param name="Sha256">The model file's SHA-256; <see langword="null"/> from a server that does not report it.</param>
-public sealed record MLoopModel(string? ExperimentId, string? Sha256);
+public sealed record MLoopModel(string? ExperimentId, string? Sha256)
+{
+    /// <summary>
+    /// The version a judge gives its answers under (<see cref="JudgeVerdict{TValue}.Version"/>): the experiment and the start of the file's
+    /// hash, <c>exp-002@1f0c9a7be2d4</c>, or the one of them the server reported. Null when it reported neither.
+    /// </summary>
+    public string? Version => (ExperimentId, Sha256) switch
+    {
+        ({ } id, { Length: > 12 } sha) => $"{id}@{sha[..12]}",
+        ({ } id, { Length: > 0 } sha) => $"{id}@{sha}",
+        ({ } id, _) => id,
+        (null, { Length: > 12 } sha) => sha[..12],
+        (null, var sha) => sha,
+    };
+}
 
 /// <summary>Outcome of an MLoop prediction — predicted output columns keyed by name.</summary>
 /// <param name="Outputs">Predicted column name → value (label, score, probability, …).</param>

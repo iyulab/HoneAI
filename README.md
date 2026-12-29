@@ -166,7 +166,11 @@ Console.WriteLine(prediction.Provenance.Sample?.Drawn);  // drawn for a blind re
 A tier settles only where the snapshot says it is `Active` or `Stable` for the
 input's slice; in `Shadow` its answer is recorded (`DecideAsync` returns every
 tier's verdict) and the decision goes up. A judge that throws or times out has
-abstained. When the snapshot's hard expiry has passed, lower tiers go up; if
+abstained.
+
+A standing is of one version of a tier. When the answer comes from another — `JudgeVerdict.Version`, which a judge over a
+model server sets on every answer, else `Tier.Version` — than the one the snapshot's entry names (`PolicyEntry.TierVersion`), it
+is recorded as in shadow, whatever the entry says, and the reason names both. When the snapshot's hard expiry has passed, lower tiers go up; if
 nothing above answers, the answer is used and marked `Unverified`.
 
 ### Earning trust (`HoneAI.Trust`)
@@ -212,8 +216,8 @@ A tier earns the right to settle a slice from rechecks, not from its own confide
    high) within the family confidence; the rules that read no bound — a seen miss on a stable tier, drift, a teacher
    shown unqualified — act when they are seen, so looks bring them forward. So does a seen miss at recheck
    probability 1, which is counted exactly: its miss-rate lower bound is 1/(1 + caught), and early in a window, with
-   few decisions caught, it sends the tier to shadow. The window runs from the last close, and a tier whose version
-   changed is left to the close (rechecks carry no version). A look only tightens: it commits a demotion at once, says when production
+   few decisions caught, it sends the tier to shadow. The window runs from the last close, and only
+   the rechecks of the version the standing is of are counted. A look only tightens: it commits a demotion at once, says when production
    must be put back (once a window, judged from the standing the window began with), withdraws a release waiting for
    approval, and returns the snapshot in force with the moved entries re-issued — same issue time and expiries — to
    send to the sites. The close counts the window's demotion toward retraining. Releasing has no such form —
@@ -241,7 +245,8 @@ teacher's version from the recheck records, runs `TrustController.Close`, and as
 (`IRecheckStore`, `IPlantStore`), calls it and keeps the state (`IWindowCloseState`). A host that runs once per window — a
 schedule, a command — keeps it in a file: `JsonlWindowCloseState` (beside `JsonlRecheckStore` and `JsonlPlantStore`) reads back
 what the last close and approval kept, so the next process carries on from there; `InMemoryWindowCloseState` lives as long as
-its process. The schedule, the hosting, the
+its process. The kept state holds the snapshot in force, what the last close judged and what a person decided, so one save is the whole
+close: a process stopped in the middle has closed nothing. A window is closed once; closing it again throws. The schedule, the hosting, the
 person's approval and starting a run stay yours: after a person approves a release, `ApproveAsync(outcome)` keeps the
 standing it would become (it refuses a release that is not waiting, or one whose slice has moved on since). The approved
 standing reaches the router with the **next close's** snapshot: the close allocated the window's rechecks for the standing it
@@ -476,7 +481,9 @@ and promotion. Other engines — a memory's settlement — implement the sink th
 [`MLoop`](https://github.com/iyulab/MLoop) is an open-source AutoML CLI/server
 for ML.NET. `HttpMLoopClient` implements `IMLoopClient` over its REST API
 (`/predict`, `/embed`, `/train`, `/jobs/{id}`, `/promote`, `/info`, `/drift`, `/feedback`), returning
-predictions already stamped with `JudgeKind.Ml` provenance — wrap it in a judge to make it a tier.
+predictions already stamped with `JudgeKind.Ml` provenance. `MLoopJudge<TInput>` makes a classification model a tier: it reads
+the version of the model from every answer (`exp-002@1f0c9a7be2d4`), keeps the id the server logged the prediction under, and
+abstains with a reason when the server cannot answer.
 
 Images travel by their contents, so the MLoop server can be on another machine: `PredictImagesAsync`
 classifies them with an image-classification model (one traced prediction per image, in order), and

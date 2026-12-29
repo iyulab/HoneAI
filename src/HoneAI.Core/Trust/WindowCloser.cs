@@ -89,7 +89,7 @@ public sealed class JsonlWindowCloseState : IWindowCloseState
 /// </summary>
 /// <remarks>
 /// One close at a time per state: two calls at once read the same state and the later save wins. A release that waits for approval
-/// (<see cref="ControllerStep.AwaitingApproval"/>) is committed once a person approved it, by <see cref="ApproveAsync"/>.
+/// (<see cref="ControllerStep.AwaitingApproval"/>) is committed once a person approved it, by <see cref="ApproveAsync(SliceOutcome, CancellationToken)"/>.
 /// </remarks>
 public sealed class WindowCloser
 {
@@ -128,6 +128,35 @@ public sealed class WindowCloser
         await _state.SaveAsync(approved, cancellationToken).ConfigureAwait(false);
         return approved;
     }
+
+    /// <summary>
+    /// Approves the release of <paramref name="tierId"/> in <paramref name="sliceKey"/> that the last close left waiting, from the kept state alone — for a
+    /// program that ran the close in another process. The state kept says who approved and when (<see cref="WindowCloseState.Decided"/>).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No release of that tier and slice waits (<see cref="WindowCloseState.Waiting"/>).</exception>
+    public async ValueTask<WindowCloseState> ApproveAsync(
+        string tierId, string sliceKey, string? by, DateTimeOffset? at, CancellationToken cancellationToken = default)
+    {
+        var state = await _state.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var approved = state.Approve(WaitingIn(state, tierId, sliceKey), by, at);
+        await _state.SaveAsync(approved, cancellationToken).ConfigureAwait(false);
+        return approved;
+    }
+
+    /// <summary>Declines the release the last close left waiting, on the same terms as <see cref="ApproveAsync(string, string, string?, DateTimeOffset?, CancellationToken)"/>.</summary>
+    /// <exception cref="InvalidOperationException">No release of that tier and slice waits.</exception>
+    public async ValueTask<WindowCloseState> RejectAsync(
+        string tierId, string sliceKey, string? by, DateTimeOffset? at, CancellationToken cancellationToken = default)
+    {
+        var state = await _state.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var rejected = state.Reject(WaitingIn(state, tierId, sliceKey), by, at);
+        await _state.SaveAsync(rejected, cancellationToken).ConfigureAwait(false);
+        return rejected;
+    }
+
+    private static SliceOutcome WaitingIn(WindowCloseState state, string tierId, string sliceKey)
+        => state.Waiting().FirstOrDefault(o => o.TierId == tierId && o.SliceKey == sliceKey)
+            ?? throw new InvalidOperationException($"No release of tier '{tierId}' in slice '{sliceKey}' waits for a person.");
 
     /// <summary>Keeps that a person declined <paramref name="waiting"/> (<see cref="WindowCloseState.Reject"/>): the same release is not put forward again while the evidence keeps proposing it.</summary>
     public async ValueTask<WindowCloseState> RejectAsync(SliceOutcome waiting, CancellationToken cancellationToken = default)

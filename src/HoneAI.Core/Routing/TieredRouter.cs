@@ -9,8 +9,8 @@ namespace HoneAI.Routing;
 /// <summary>
 /// Routes a decision up a ladder of tiers, cheapest first. A tier below the top settles a decision
 /// only when it has earned that in the input's slice — its <see cref="TrustState"/> in the current
-/// <see cref="PolicySnapshot"/> is <see cref="TrustState.Active"/> or <see cref="TrustState.Stable"/> —
-/// and only with an answer the <see cref="ISettlementPolicy{TValue}"/> lets it settle. Confidence is
+/// <see cref="PolicySnapshot"/> is <see cref="TrustState.Active"/> or <see cref="TrustState.Stable"/>,
+/// earned by the version that answers — and only with an answer the <see cref="ISettlementPolicy{TValue}"/> lets it settle. Confidence is
 /// not a licence: a judge uses it, if at all, to abstain. Once a tier, whatever its state, has answered a value that
 /// must be caught, only the top settles the decision: a tier between that answers something else is recorded, not believed.
 /// A decision that goes up carries no lower answer; the top tier settles whatever it answers.
@@ -103,10 +103,9 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
         for (var i = 0; i < _judges.Length; i++)
         {
             var judge = _judges[i];
-            var tier = judge.Tier;
             var isTop = i == _judges.Length - 1;
-            var entry = entriesApply ? Find(snapshot!, tier.Id, slice) : null;
-            var passHints = tier.AcceptsHints && hints.Count > 0;
+            var entry = entriesApply ? Find(snapshot!, judge.Tier.Id, slice) : null;
+            var passHints = judge.Tier.AcceptsHints && hints.Count > 0;
 
             var context = new JudgeContext
             {
@@ -121,7 +120,12 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
                 foreach (var (k, v) in offered)
                     hints[k] = v;
 
-            var state = entry?.State ?? TrustState.Shadow;
+            // The tier as it answered. A standing is of the version that earned it: another one's answer is in shadow, whatever the entry says.
+            var tier = AsAnswered(judge.Tier, verdict);
+            var anotherVersion = !isTop && entry is { State: not TrustState.Shadow, TierVersion: { } earnedBy } && earnedBy != tier.Version
+                ? $"answered by version {tier.Version}; the standing is of {earnedBy}"
+                : null;
+            var state = anotherVersion is not null ? TrustState.Shadow : entry?.State ?? TrustState.Shadow;
             if (!verdict.Answered)
             {
                 steps.Add(new RoutedStep<TValue>(tier, verdict, StepOutcome.Abstained, verdict.Rationale, state, passHints));
@@ -148,8 +152,8 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
 
             if (state == TrustState.Shadow)
             {
-                steps.Add(new RoutedStep<TValue>(tier, verdict, StepOutcome.Shadowed,
-                    entriesApply || snapshot is null ? "in shadow for this slice" : "snapshot slice-key version differs", state, passHints));
+                steps.Add(new RoutedStep<TValue>(tier, verdict, StepOutcome.Shadowed, anotherVersion is not null ? anotherVersion
+                    : entriesApply || snapshot is null ? "in shadow for this slice" : "snapshot slice-key version differs", state, passHints));
                 continue;
             }
 
@@ -163,8 +167,9 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
             if (hardExpired)
             {
                 // Fail closed: the policy that vouched for this tier has expired. Go up; if nothing
-                // above can answer, this answer is used — marked unverified.
-                var step = new RoutedStep<TValue>(tier, verdict, StepOutcome.Escalated, "policy snapshot expired", state, passHints);
+                // above can answer, this answer is used — marked unverified. It would have settled, so the
+                // answer above checks it: a must-catch value there is one this tier missed, not one it sent up.
+                var step = new RoutedStep<TValue>(tier, verdict, StepOutcome.Shadowed, "policy snapshot expired", state, passHints);
                 steps.Add(step);
                 candidate = step; // a higher tier's held answer replaces a lower one's
                 continue;
@@ -216,7 +221,7 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
             ?? throw new ArgumentException($"No tier '{tierId}' on this ladder.", nameof(tierId));
         var context = new JudgeContext { DecisionId = decisionId, SliceKey = _sliceKey.KeyOf(input), IsRecheck = true };
         var verdict = await JudgeAsync(judge, input, context, cancellationToken).ConfigureAwait(false);
-        return new RecheckResult<TValue>(decisionId, judge.Tier, verdict, _options.Clock());
+        return new RecheckResult<TValue>(decisionId, AsAnswered(judge.Tier, verdict), verdict, _options.Clock());
     }
 
     /// <summary>
@@ -245,8 +250,11 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
             Hints = new Dictionary<string, string>(StringComparer.Ordinal) { [JudgeContext.LowerAnswerHint] = lowerAnswer },
         };
         var verdict = await JudgeAsync(judge, input, context, cancellationToken).ConfigureAwait(false);
-        return new RecheckResult<TValue>(decisionId, judge.Tier, verdict, _options.Clock()) { Shown = true };
+        return new RecheckResult<TValue>(decisionId, AsAnswered(judge.Tier, verdict), verdict, _options.Clock()) { Shown = true };
     }
+
+    private static Tier AsAnswered(Tier tier, JudgeVerdict<TValue> verdict)
+        => verdict.Version is { Length: > 0 } version && version != tier.Version ? tier with { Version = version } : tier;
 
     private RoutedDecision<TValue> Settle(
         string decisionId, string slice, PolicySnapshot? snapshot, List<RoutedStep<TValue>> steps,
@@ -362,7 +370,10 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
         return index.Value.Entries.GetValueOrDefault((tierId, slice));
     }
 
-    private static TierStep ToTierStep(RoutedStep<TValue> s) => new(s.Tier.Id, s.Tier.Kind, s.Outcome, s.Detail ?? (s.Outcome == StepOutcome.Abstained ? s.Verdict.Rationale : null));
+    private static TierStep ToTierStep(RoutedStep<TValue> s) => new(s.Tier.Id, s.Tier.Kind, s.Outcome, s.Detail ?? (s.Outcome == StepOutcome.Abstained ? s.Verdict.Rationale : null))
+    {
+        Version = s.Tier.Version,
+    };
 }
 
 /// <summary>Options for <see cref="TieredRouter{TInput,TValue}"/>.</summary>
@@ -393,7 +404,7 @@ public sealed record RoutedDecision<TValue>(
 }
 
 /// <summary>One tier's verdict on a decision.</summary>
-/// <param name="Tier">The tier.</param>
+/// <param name="Tier">The tier, with the version that answered.</param>
 /// <param name="Verdict">What it answered, or why it abstained.</param>
 /// <param name="Outcome">What became of the verdict.</param>
 /// <param name="Detail">Why it did not settle, when it did not.</param>

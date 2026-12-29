@@ -40,6 +40,11 @@ public class WindowCloseTests
         Learners = learners ?? [],
     };
 
+    // The close so many weeks after Input's: a window is closed once.
+    private static WindowCloseInput Later(WindowCloseInput input, int weeks) => input with { Now = Now + weeks * Window };
+
+    private static List<RecheckRecord> AgreeingLater(int weeks) => Agreeing(at: (Now + weeks * Window).AddDays(-3));
+
     private static WindowSlice Slice(string tier = "ml", string slice = "s", string? teacher = null, string version = "v1", bool drifted = false) =>
         new(tier, slice, "tenant-a", new SliceTraffic(10_000, 3_000), version) { TeacherTierId = teacher, Caught = 400, Drifted = drifted };
 
@@ -108,7 +113,7 @@ public class WindowCloseTests
         Assert.Equal(["s"], first.ToAsk.Select(o => o.SliceKey));
 
         // The next close judges the same release from the same standing: still awaiting, no longer a new question.
-        var second = WindowClose.Run(Input([Slice()]), Records(Agreeing()), first.State);
+        var second = WindowClose.Run(Later(Input([Slice()]), 1), Records(AgreeingLater(1)), first.State);
         Assert.Equal(["s"], second.Step.AwaitingApproval.Select(o => o.SliceKey));
         Assert.Empty(second.ToAsk);
         Assert.Equal(first.State.Calls, second.State.Calls);
@@ -122,15 +127,15 @@ public class WindowCloseTests
         Assert.True(declined.Calls[Key].Declined);
         Assert.Equal(TrustState.Shadow, declined.Standings[Key].State);
 
-        var again = WindowClose.Run(Input([Slice()]), Records(Agreeing()), declined);
+        var again = WindowClose.Run(Later(Input([Slice()]), 1), Records(AgreeingLater(1)), declined);
         Assert.Empty(again.ToAsk);
         Assert.True(again.State.Calls[Key].Declined);
 
         // A window with too little to judge by proposes nothing; the declined release is forgotten, so its return is a new question.
-        var quiet = WindowClose.Run(Input([Slice()]), Records([]), again.State);
+        var quiet = WindowClose.Run(Later(Input([Slice()]), 2), Records([]), again.State);
         Assert.Empty(quiet.Step.AwaitingApproval);
         Assert.Empty(quiet.State.Calls);
-        var back = WindowClose.Run(Input([Slice()]), Records(Agreeing()), quiet.State);
+        var back = WindowClose.Run(Later(Input([Slice()]), 3), Records(AgreeingLater(3)), quiet.State);
         Assert.Equal(["s"], back.ToAsk.Select(o => o.SliceKey));
         Assert.False(back.State.Calls[Key].Declined);
     }
@@ -158,7 +163,7 @@ public class WindowCloseTests
         Assert.Empty(held.ToAsk);
         Assert.Equal(TrustState.Shadow, held.State.Standings[Key].State);
 
-        var freed = WindowClose.Run(Input([Slice()]), Records(Agreeing()), held.State);
+        var freed = WindowClose.Run(Later(Input([Slice()]), 1), Records(AgreeingLater(1)), held.State);
         Assert.Equal(["s"], freed.ToAsk.Select(o => o.SliceKey));
     }
 
@@ -277,7 +282,7 @@ public class WindowCloseTests
         // The person approves; the caller commits the release; the next window judges from there.
         var approved = result.Step.Slices.Single().Step.Standing;
         await state.SaveAsync(kept with { Standings = new Dictionary<string, SliceStanding> { [Key] = approved } });
-        var next = await closer.CloseAsync(Input([Slice(teacher: "llm")]) with { Version = "s-2" });
+        var next = await closer.CloseAsync(Later(Input([Slice(teacher: "llm")]), 1) with { Version = "s-2" });
         Assert.Equal(TrustState.Active, (await state.LoadAsync()).Standings[Key].State);
         Assert.Equal("s-2", next.Step.Snapshot.Version);
     }

@@ -8,6 +8,15 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- **A standing belongs to the version of the model that earned it.** A judge can say which version gave its verdict (`JudgeVerdict.Version`), a snapshot which version each standing
+  is of (`PolicyEntry.TierVersion`), and the router settles nothing when the two differ: the answer is recorded as in shadow and the reason names both. Before, a model promoted on
+  the server while a program ran settled decisions on the standing of the one it replaced. The close counts only the rechecks of the version it judges (`RecheckRecord.TierVersion`,
+  `SentUpRecheck.TierVersion`), and **reads that version from them when `WindowSlice.TierVersion` is left out**, which is the way for a model behind a server.
+- **`MLoopJudge`**: a classification model behind `mloop serve` as a tier in one line. It gives every answer the version that made it (`MLoopModel.Version`, `exp-002@1f0c9a7be2d4`), keeps the id
+  MLoop logged it under (`JudgeVerdict.Annotations`), and when the server cannot answer it abstains with a reason a person can act on.
+- **One save is the whole close.** The kept state holds the snapshot in force (`WindowCloseState.InForce`), what the last close judged and on which numbers (`LastClose`, `SliceOutcome.Window`) and what
+  a person said (`Decided`). A process stopped during a close has closed nothing, and one stopped after it has lost nothing.
+- **A release can be approved from another process**: `WindowCloser.ApproveAsync(tierId, sliceKey, by, at)` and `RejectAsync`, over `WindowCloseState.Waiting()`.
 - **mloop-mcp can be started without your app's keys** (`McpMloopToolProvider`, `withheldEnvironmentVariables`). The process inherited every environment variable of the
   app, a model provider's key included, though it calls no model. **Name the variables that hold your keys**; unless you do, it is as before.
 - **The miss rate for decisions to come counts bundles, where the sent-up decisions name theirs** (`SentUpRecheck.BundleKey`). Ten defective parts photographed four times and
@@ -24,6 +33,9 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Changed
 
+- **A window is closed once.** Closing it again throws and leaves the state as it was; it used to count the same evidence twice toward a release.
+- `WindowSlice.TierVersion` is optional. A program that states it **must give the version its judge answers with** (`Tier.Version`, unless the verdict names one): records and snapshot entries now carry
+  it, and what another version answered is not counted. Snapshot content hashes change, as entries name the version.
 - Where every sent-up decision was judged and they are given as records (all at probability 1), the bounds of the miss rate are those of giving their count. They were wider when
   the settled decisions were sampled, as if the caught had been sampled too.
 - Requires IronHive.Agent 0.105.0 (was 0.103.0). A turn whose tool call was cut off at `MaxTokens` ends with the stop reason `OutputLimit` (was `ToolTerminated`), and a call that brings the same
@@ -35,6 +47,8 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Fixed
 
+- **Under an expired policy, a must-catch decision the tier missed was counted as one it caught.** The tier's answer was held back and the decision went up, so it read as sent up. It is
+  recorded as in shadow now, and the answer above checks it.
 - **On a ladder of three tiers, the teacher's recheck is no longer dropped when the middle tier's came first.** The order the README showed lost it: both stores kept
   the first record of a decision, so a shadow tier whose slice names its teacher stayed at `effective sample 0` and was never released.
 - **Work declared `NothingMustBeCaught` can name its teacher.** The close asked for a qualification such work cannot show, so the README said to name none, and

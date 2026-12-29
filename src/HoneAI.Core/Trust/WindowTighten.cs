@@ -82,7 +82,7 @@ public static partial class WindowClose
     /// </summary>
     /// <remarks>
     /// A slice the state keeps no standing for is not judged (it has not been closed, so it is in shadow). A slice whose tier version changed is
-    /// left to the close: the rechecks carry no version, so the running window cannot tell the versions apart. A seen must-catch miss whose
+    /// left to the close; the router already treats the new version's answers as in shadow. A seen must-catch miss whose
     /// recheck probability is 1 is counted exactly, so its miss-rate lower bound is 1/(1 + caught) at any confidence: early in a window, with
     /// few decisions caught, one such miss demotes the slice to shadow — as the close would on the same evidence, only sooner, and so more often.
     /// <see cref="LifecyclePolicy.TightenOnMissRateAhead"/> asks for a rate over the limit to be shown for decisions to come instead.
@@ -164,17 +164,19 @@ public static partial class WindowClose
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' has a kept standing and no entry in the snapshot in force; look against the snapshot the last close issued.",
                     nameof(inForce));
 
-            if (!string.Equals(slice.TierVersion, before.TierVersion, StringComparison.Ordinal))
+            var current = CurrentVersion(slice, records, state, input.Now);
+            bool OfThisVersion(string? version) => version is null || version == current;
+            if (!string.Equals(current, before.TierVersion, StringComparison.Ordinal))
             {
                 outcomes.Add(new SliceTightening(slice.TierId, slice.SliceKey, before,
-                    new StandingChange(before.State, before.State, $"tier version changed ({before.TierVersion} → {slice.TierVersion}); judged at the close", false, before),
+                    new StandingChange(before.State, before.State, $"tier version changed ({before.TierVersion} → {current}); judged at the close", false, before),
                     Rollback: false));
                 continue;
             }
-            var running = TrustLedger.Compute(TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)), slice.TeacherTierId), slice.TierId, slice.SliceKey, open.Since, input.Now, open.Caught + slice.Caught,
+            var running = TrustLedger.Compute(TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey) && OfThisVersion(r.TierVersion)), slice.TeacherTierId), slice.TierId, slice.SliceKey, open.Since, input.Now, open.Caught + slice.Caught,
                 TightenConfidence(slice, input.Looks, input.Confidence) ?? input.Confidence,
-                sentUp: slice.SentUpSampled ? records.SentUp : null);
-            var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,
+                sentUp: slice.SentUpSampled ? records.SentUp.Where(r => OfThisVersion(r.TierVersion)) : null);
+            var signals = new LiveSignals(current, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: slice.TeacherTierId is { } teacher && disqualified.Contains(teacher));
             var step = TrustLifecycle.Tighten(before, running, signals, TrustController.LifecycleOf(slice.TierId, slice.SliceKey, slice.Lifecycle, input.Policy), input.Now);
 
@@ -242,6 +244,8 @@ public static partial class WindowClose
                 OpenWindows = filling,
                 DeclaredLooks = input.Looks,
                 LooksTaken = state.LooksTaken + 1,
+                InForce = snapshot ?? inForce,
+                Decided = null,
             });
     }
 }

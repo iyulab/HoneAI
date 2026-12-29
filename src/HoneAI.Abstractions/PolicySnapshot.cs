@@ -71,6 +71,13 @@ public sealed record PolicyEntry
     /// <summary>The slice key.</summary>
     public required string SliceKey { get; init; }
 
+    /// <summary>
+    /// The version of the tier that earned <see cref="State"/>. An answer given by another version is treated as in
+    /// <see cref="TrustState.Shadow"/>. Null in a snapshot that does not say (one issued before it was kept, or built by hand): the state is
+    /// then applied to whatever version answers.
+    /// </summary>
+    public string? TierVersion { get; init; }
+
     /// <summary>The tier's state in the slice.</summary>
     public required TrustState State { get; init; }
 

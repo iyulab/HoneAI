@@ -108,6 +108,7 @@ public static class PolicySnapshotIssuer
         {
             TierId = slice.TierId,
             SliceKey = slice.SliceKey,
+            TierVersion = slice.Standing.TierVersion is { Length: > 0 } version ? version : null,
             State = slice.Standing.State,
             SampleRates = rates,
             Selection = rate is null ? null : slice.Selection,

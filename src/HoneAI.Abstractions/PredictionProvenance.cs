@@ -19,7 +19,7 @@ public sealed record PredictionProvenance
     /// <summary>The tier that produced the answer (<see cref="Tier.Id"/>).</summary>
     public string? TierId { get; init; }
 
-    /// <summary>That tier's version at the time.</summary>
+    /// <summary>The version of that tier that gave the answer (<see cref="JudgeVerdict{TValue}.Version"/>, or the tier's own).</summary>
     public string? TierVersion { get; init; }
 
     /// <summary>Which judge within the tier answered (<see cref="JudgeIdentity.JudgedBy"/>); null for a tier that is one judge.</summary>
@@ -90,7 +90,10 @@ public enum StepOutcome
     /// <summary>The tier answered, but may not settle that answer (not settleable, or one that must be caught).</summary>
     Escalated = 1,
 
-    /// <summary>The tier answered in shadow, or above a tier whose answer must be caught: recorded, not settled.</summary>
+    /// <summary>
+    /// The tier answered something it may settle and was not let to — in shadow, by another version than the one that earned the standing,
+    /// under an expired policy, or above a tier whose answer must be caught: recorded, not settled.
+    /// </summary>
     Shadowed = 2,
 
     /// <summary>The tier settled the decision.</summary>
@@ -102,7 +105,11 @@ public enum StepOutcome
 /// <param name="Kind">Its kind.</param>
 /// <param name="Outcome">What it did.</param>
 /// <param name="Detail">Why — the abstain reason, or what kept it from settling.</param>
-public sealed record TierStep(string TierId, JudgeKind Kind, StepOutcome Outcome, string? Detail = null);
+public sealed record TierStep(string TierId, JudgeKind Kind, StepOutcome Outcome, string? Detail = null)
+{
+    /// <summary>The version of the tier that gave the verdict; null on a step recorded before it was kept.</summary>
+    public string? Version { get; init; }
+}
 
 /// <summary>The recheck draw for a settled decision.</summary>
 /// <param name="Probability">π — the probability the decision was drawn with.</param>

@@ -29,8 +29,13 @@ public sealed record TeacherPolicy
 /// <param name="SliceKey">The slice.</param>
 /// <param name="Pool">The pool of tier-above capacity its rechecks come from.</param>
 /// <param name="Traffic">What the slice is expected to see in the next window.</param>
-/// <param name="TierVersion">The tier's current version; a slice not yet seen starts in shadow on it.</param>
-public sealed record WindowSlice(string TierId, string SliceKey, string Pool, SliceTraffic Traffic, string TierVersion)
+/// <param name="TierVersion">
+/// The tier's current version; a slice not yet seen starts in shadow on it. Null reads it from the evidence: the version that gave the
+/// last recorded answer of the window (<see cref="RecheckRecord.TierVersion"/>), and the one the kept standing is of when none is recorded.
+/// Leave it null for a model behind a server, which changes without the program that asks it. Only the answers of this version, and those
+/// that name none, are counted.
+/// </param>
+public sealed record WindowSlice(string TierId, string SliceKey, string Pool, SliceTraffic Traffic, string? TierVersion = null)
 {
     /// <summary>
     /// The tier above that teaches this one (its rechecks and plants are read by this id). Null when nothing teaches it — the
@@ -210,7 +215,19 @@ public sealed record PendingDemotion(SliceStanding Began, bool RolledBack);
 /// <param name="Caught">The must-catch decisions counted at the closes it has had (<see cref="WindowSlice.Caught"/>).</param>
 public sealed record OpenWindow(DateTimeOffset Since, int Closes, int Of, int Looks, int Caught);
 
-/// <summary>What the driver keeps between windows — nothing else. Standings are the committed ones; a release awaiting approval is not in it until a person approves and the caller commits it.</summary>
+/// <summary>What a person said about a release that waited (<see cref="WindowCloseState.Decided"/>).</summary>
+/// <param name="TierId">The tier.</param>
+/// <param name="SliceKey">The slice.</param>
+/// <param name="Approved">Approved, or declined.</param>
+/// <param name="By">Who, when the caller said.</param>
+/// <param name="At">When, when the caller said.</param>
+public sealed record ReleaseDecision(string TierId, string SliceKey, bool Approved, string? By, DateTimeOffset? At);
+
+/// <summary>
+/// What the driver keeps between windows. Standings are the committed ones; a release awaiting approval is not in them until a person approves and
+/// the caller commits it. The policy in force and what the last close showed are kept with them, so that one save is the whole close: a process
+/// stopped before it leaves the window open, one stopped after it has lost nothing.
+/// </summary>
 public sealed record WindowCloseState
 {
     /// <summary>Nothing kept yet: every slice starts in shadow, no teacher was qualified.</summary>
@@ -244,6 +261,23 @@ public sealed record WindowCloseState
     /// <summary>The end of the last close — where the running window starts; null before the first close, or in a state kept before there were looks between closes.</summary>
     public DateTimeOffset? ClosedAt { get; init; }
 
+    /// <summary>
+    /// The snapshot in force: the last close's, or the last look's that moved something. Read it here to route by it — it is kept in the same save as
+    /// the standings it says. Null before the first close, or in a state kept before it was.
+    /// </summary>
+    public PolicySnapshot? InForce { get; init; }
+
+    /// <summary>What the last close judged for each tier and slice, and on which numbers (<see cref="SliceOutcome.Window"/>).</summary>
+    public IReadOnlyList<SliceOutcome> LastClose { get; init; } = [];
+
+    /// <summary>What a person said, on the state kept for it (<see cref="WindowCloser.ApproveAsync(string, string, string?, DateTimeOffset?, CancellationToken)"/>); null on a state a close or a look kept.</summary>
+    public ReleaseDecision? Decided { get; init; }
+
+    /// <summary>The releases of the last close that still wait for a person: not approved, not declined, and the slice has not moved on.</summary>
+    public IEnumerable<SliceOutcome> Waiting() => LastClose.Where(o => o.Step.AwaitsApproval
+        && Standings.TryGetValue(Key(o.TierId, o.SliceKey), out var kept) && kept == o.Committed
+        && !(Calls.TryGetValue(Key(o.TierId, o.SliceKey), out var call) && call.Declined));
+
     /// <summary>The looks between closes the running window was declared to have (<see cref="WindowTightenInput.Looks"/>); 0 before the first.</summary>
     public int DeclaredLooks { get; init; }
 
@@ -260,7 +294,9 @@ public sealed record WindowCloseState
     /// old judgement would release a tier on evidence that is out of date.
     /// </summary>
     /// <param name="waiting">An outcome of <see cref="ControllerStep.AwaitingApproval"/> from the close this state came out of (or a later one that left it waiting).</param>
-    public WindowCloseState Approve(SliceOutcome waiting)
+    /// <param name="by">Who approved it, for the record (<see cref="Decided"/>).</param>
+    /// <param name="at">When.</param>
+    public WindowCloseState Approve(SliceOutcome waiting, string? by = null, DateTimeOffset? at = null)
     {
         ArgumentNullException.ThrowIfNull(waiting);
         if (!waiting.Step.AwaitsApproval)
@@ -272,14 +308,14 @@ public sealed record WindowCloseState
         var standings = Standings.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         standings[key] = waiting.Step.Standing;
         var calls = Calls.Where(kv => kv.Key != key).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-        return this with { Standings = standings, Calls = calls };
+        return this with { Standings = standings, Calls = calls, Decided = new ReleaseDecision(waiting.TierId, waiting.SliceKey, Approved: true, by, at) };
     }
 
     /// <summary>
     /// The state after a person declined <paramref name="waiting"/>: the standing stays as it is and the same release is not put forward
     /// again (<see cref="WindowCloseResult.ToAsk"/>) while the evidence keeps proposing it. Refused on the same terms as <see cref="Approve"/>.
     /// </summary>
-    public WindowCloseState Reject(SliceOutcome waiting)
+    public WindowCloseState Reject(SliceOutcome waiting, string? by = null, DateTimeOffset? at = null)
     {
         ArgumentNullException.ThrowIfNull(waiting);
         if (!waiting.Step.AwaitsApproval)
@@ -290,7 +326,7 @@ public sealed record WindowCloseState
                 $"Tier '{waiting.TierId}' in slice '{waiting.SliceKey}' is no longer where the release was judged from; close the window again.");
         var calls = Calls.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         calls[key] = new ReleaseCall(kept, waiting.Step.Standing.State, Declined: true);
-        return this with { Calls = calls };
+        return this with { Calls = calls, Decided = new ReleaseDecision(waiting.TierId, waiting.SliceKey, Approved: false, by, at) };
     }
 }
 
@@ -326,7 +362,7 @@ public sealed record RetrainOutcome(string TierId, RetrainDecision Decision);
 /// <param name="Step">The snapshot to send to sites, what each slice got and why, each pool's sharing.</param>
 /// <param name="Teachers">Each teacher the slices name.</param>
 /// <param name="Retrains">Each learner's decision.</param>
-/// <param name="State">The state to keep — committed standings, teacher qualification and the releases already put in front of a person.</param>
+/// <param name="State">The state to keep — committed standings, teacher qualification, the snapshot issued and the releases already put in front of a person.</param>
 public sealed record WindowCloseResult(
     ControllerStep Step, IReadOnlyList<TeacherOutcome> Teachers, IReadOnlyList<RetrainOutcome> Retrains, WindowCloseState State)
 {
@@ -380,6 +416,10 @@ public static partial class WindowClose
             throw new ArgumentException(
                 $"The window was looked at {state.LooksTaken} times between its closes (declared {state.DeclaredLooks}), and the close declares " +
                 $"{input.LooksBetweenCloses}; the close is one more look and is judged at the confidence of all of them.", nameof(input));
+        if (state.ClosedAt >= input.Now)
+            throw new InvalidOperationException(
+                $"The window ending at {input.Now:O} is already closed (the last close ended at {state.ClosedAt:O}). A window is closed once: closing it " +
+                "again would count its evidence twice toward a release.");
         var from = input.Now - input.Window;
         if (state.LooksTaken > 0 && state.ClosedAt != from)
             throw new ArgumentException(
@@ -404,9 +444,14 @@ public static partial class WindowClose
         var windows = new List<SliceWindow>(input.Slices.Count);
         var others = new List<OtherCheckers>();
         var filling = new Dictionary<string, OpenWindow>(StringComparer.Ordinal);
+        var versionsNow = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var slice in input.Slices)
         {
             bool OfThisSlice(string tierId, string sliceKey) => tierId == slice.TierId && sliceKey == slice.SliceKey;
+            var current = CurrentVersion(slice, records, state, input.Now);
+            versionsNow[WindowCloseState.Key(slice.TierId, slice.SliceKey)] = current;
+            // What another version of the tier answered is not evidence about this one. A record that names none is from before it was kept.
+            bool OfThisVersion(string? version) => version is null || version == current;
             if (slice.SentUpSampled && slice.Caught != 0)
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' declares {nameof(WindowSlice.SentUpSampled)} and gives a caught count of " +
@@ -427,15 +472,18 @@ public static partial class WindowClose
             var closes = open.Closes + 1;
             var caught = open.Caught + slice.Caught;
             var confidence = TightenConfidence(slice, input.LooksBetweenCloses, input.Confidence);
-            var standing = state.Standings.GetValueOrDefault(key) ?? SliceStanding.New(slice.TierVersion, input.Now);
+            var standing = state.Standings.GetValueOrDefault(key) ?? SliceStanding.New(current, input.Now);
+            if (standing.TierVersion.Length == 0)
+                standing = standing with { TierVersion = current };   // nothing had answered yet; the first version that did starts where the slice stands
             var teacher = slice.TeacherTierId is { } id ? teachers[id] : null;
             // A decision the teacher judged besides a middle tier is the teacher's.
-            var rechecks = TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey)), slice.TeacherTierId);
+            var rechecks = TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey) && OfThisVersion(r.TierVersion)), slice.TeacherTierId);
+            var sentUp = slice.SentUpSampled ? records.SentUp.Where(r => OfThisVersion(r.TierVersion)).ToList() : null;
             var mixed = CheckedByOthersThan(slice, rechecks, since, input.Now);
             if (mixed is not null)
                 others.Add(mixed);
             LedgerCell Cell(IEnumerable<RecheckRecord> counted, double at) => TrustLedger.Compute(
-                counted, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: slice.SentUpSampled ? records.SentUp : null);
+                counted, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: sentUp);
             // Released on what the declared teacher judged; tightened on everything, as disagreement with any tier above is a warning.
             var othersNamed = mixed is { ByTier.Count: > 0 };
             var cell = Cell(othersNamed ? rechecks.Where(r => r.CheckedBy is null || r.CheckedBy == slice.TeacherTierId) : rechecks, input.Confidence);
@@ -449,7 +497,7 @@ public static partial class WindowClose
                     .Concat(records.PreviousSentUp.Where(r => OfThisSlice(r.TierId, r.SliceKey)).Select(r => (r.CheckedBy, r.CheckedByVersion)))
                     .Concat(judged.Where(r => r.DecidedAt < from).Select(r => (r.CheckedBy, r.CheckedByVersion))),
                 judged.Where(r => r.DecidedAt >= from).Select(r => (r.CheckedBy, r.CheckedByVersion)));
-            var signals = new LiveSignals(slice.TierVersion, slice.Drifted, slice.VersionProvenNoWorse,
+            var signals = new LiveSignals(current, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: teacher?.Disqualified ?? false, TeacherVersionChanged: versionChanged);
             // Its qualification is a recall of must-catch plants: where nothing must be caught there is none to show, and only one shown bad counts.
             var qualifies = teacher is null || teacher.Qualified
@@ -486,17 +534,18 @@ public static partial class WindowClose
         foreach (var teacher in teachers.Values)
             qualified[teacher.TierId] = teacher.Qualified;
 
+        string VersionOf(WindowSlice s) => versionsNow[WindowCloseState.Key(s.TierId, s.SliceKey)];
         var retrains = new List<RetrainOutcome>(input.Learners.Count);
         foreach (var learner in input.Learners)
         {
             var mine = input.Slices.Where(s => s.TierId == learner.TierId).ToList();
             var demoted = step.Slices.Any(o => o.TierId == learner.TierId && o.Step.To < o.Step.From
                 && state.Standings.TryGetValue(WindowCloseState.Key(o.TierId, o.SliceKey), out var before)
-                && mine.Any(s => s.SliceKey == o.SliceKey && string.Equals(s.TierVersion, before.TierVersion, StringComparison.Ordinal)));
+                && mine.Any(s => s.SliceKey == o.SliceKey && string.Equals(VersionOf(s), before.TierVersion, StringComparison.Ordinal)));
             // A demotion between the closes counts here, at the close of its window — the look committed it, so the close sees the slice
             // already down and would not count it.
             demoted = demoted || mine.Any(s => state.Demotions.TryGetValue(WindowCloseState.Key(s.TierId, s.SliceKey), out var pending)
-                && string.Equals(s.TierVersion, pending.Began.TierVersion, StringComparison.Ordinal));
+                && string.Equals(VersionOf(s), pending.Began.TierVersion, StringComparison.Ordinal));
             var signals = learner.Signals with
             {
                 Stale = learner.Signals.Stale || mine.Any(s => s.Drifted),
@@ -527,7 +576,16 @@ public static partial class WindowClose
         }
 
         return new WindowCloseResult(step, [.. teachers.Values], retrains,
-            new WindowCloseState { Standings = standings, QualifiedTeachers = qualified, Calls = calls, OpenWindows = filling, ClosedAt = input.Now })
+            new WindowCloseState
+            {
+                Standings = standings,
+                QualifiedTeachers = qualified,
+                Calls = calls,
+                OpenWindows = filling,
+                ClosedAt = input.Now,
+                InForce = step.Snapshot,
+                LastClose = step.Slices,
+            })
         { ToAsk = toAsk, CheckedByOthers = others };
     }
 
@@ -545,6 +603,19 @@ public static partial class WindowClose
         ArgumentNullException.ThrowIfNull(slice);
         ArgumentNullException.ThrowIfNull(state);
         return Running(slice, state, from, looks).Since;
+    }
+
+    // The version judged: the one declared, or the one the evidence says answered last, or the one the kept standing is of. Empty when nothing says.
+    private static string CurrentVersion(WindowSlice slice, WindowRecords records, WindowCloseState state, DateTimeOffset now)
+    {
+        if (slice.TierVersion is { } declared)
+            return declared;
+        var last = records.Rechecks.Where(r => r.TierId == slice.TierId && r.SliceKey == slice.SliceKey).Select(r => (r.DecidedAt, r.TierVersion))
+            .Concat(records.SentUp.Where(r => r.TierId == slice.TierId && r.SliceKey == slice.SliceKey).Select(r => (r.DecidedAt, r.TierVersion)))
+            .Where(r => r.TierVersion is not null && r.DecidedAt < now)
+            .OrderBy(r => r.DecidedAt)
+            .LastOrDefault().TierVersion;
+        return last ?? state.Standings.GetValueOrDefault(WindowCloseState.Key(slice.TierId, slice.SliceKey))?.TierVersion ?? "";
     }
 
     // The slice's window as the judgement finds it: the one still filling, when it was declared as it is now, or one that starts at `from`.

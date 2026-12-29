@@ -45,6 +45,7 @@ public static class RecheckRecords
         {
             DecisionId = decision.DecisionId,
             TierId = provenance.TierId ?? throw new ArgumentException("The decision's provenance names no tier.", nameof(decision)),
+            TierVersion = provenance.TierVersion,
             SliceKey = provenance.SliceKey ?? "",
             DecidedAt = decision.DecidedAt,
             Probability = sample.Probability,
@@ -101,6 +102,7 @@ public static class RecheckRecords
             {
                 DecisionId = decision.DecisionId,
                 TierId = step.Tier.Id,
+                TierVersion = step.Tier.Version,
                 SliceKey = provenance.SliceKey ?? "",
                 DecidedAt = decision.DecidedAt,
                 Probability = 1.0,
@@ -136,6 +138,7 @@ public static class RecheckRecords
             .Select(s => settled with
             {
                 TierId = s.Tier.Id,
+                TierVersion = s.Tier.Version,
                 Outcome = !verdict.Answered
                     ? RecheckOutcome.UpperFailed
                     : policy.Agrees(s.Verdict.Value!, verdict.Value!) ? RecheckOutcome.Agreed : RecheckOutcome.Disagreed,
@@ -171,20 +174,24 @@ public static class RecheckRecords
     public static IReadOnlyList<SentUpRecheck> SentUpCaught<TValue>(
         RoutedDecision<TValue> decision, ISettlementPolicy<TValue> policy, string? bundleKey = null)
     {
-        var caughtBy = CaughtBy(decision, policy);
-        if (caughtBy.Count == 0)
+        ArgumentNullException.ThrowIfNull(decision);
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!policy.MustCatch(decision.Prediction.Value))
             return [];
         var provenance = decision.Prediction.Provenance;
-        return caughtBy
-            .Select(tier => new SentUpRecheck
+        return decision.Steps
+            .Where(s => s.Outcome == StepOutcome.Escalated)
+            .Select(s => new SentUpRecheck
             {
                 DecisionId = decision.DecisionId,
-                TierId = tier,
+                TierId = s.Tier.Id,
+                TierVersion = s.Tier.Version,
                 SliceKey = provenance.SliceKey ?? "",
                 DecidedAt = decision.DecidedAt,
                 Probability = 1.0,
                 UpperMustCatch = true,
                 CheckedBy = provenance.TierId,
+                CheckedByVersion = provenance.TierVersion,
                 BundleKey = bundleKey,
             })
             .ToList();
