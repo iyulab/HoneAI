@@ -275,7 +275,7 @@ public static class TrustLifecycle
             return Contradiction(window);
         var p0 = policy.Targets.Agreement;
         if (now - standing.Since < policy.MinimumDwell)
-            return $"dwell {now - standing.Since} is under {policy.MinimumDwell}";
+            return $"{Days(now - standing.Since)} in this standing, and a release takes {Days(policy.MinimumDwell)}";
         if (window.EffectiveSampleSize < policy.MinimumEffectiveSample)
             return $"effective sample {window.EffectiveSampleSize:F0} is under {policy.MinimumEffectiveSample:F0}";
         if (!(window.AgreementLower >= p0 + policy.Margin))
@@ -309,6 +309,8 @@ public static class TrustLifecycle
             return $"the tier above failed {window.UpperFailureRate:P0} of rechecks (limit {policy.MaximumUpperFailureRate:P0})";
         return null;
     }
+
+    private static string Days(TimeSpan time) => time.TotalDays == 1 ? "1 day" : $"{time.TotalDays.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} days";
 
     private static StandingChange Stay(SliceStanding standing, string reason) => new(standing.State, standing.State, reason, false, standing);
 

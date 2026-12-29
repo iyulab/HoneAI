@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -193,7 +194,7 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
             return Settle(decisionId, slice, snapshot, steps, settled, Draw(input, decisionId, slice, snapshot!, entry!, settled, steps, signal), unverified: false);
         }
 
-        if (candidate is not null && !mustCatchBelow)
+        if (candidate is not null && !mustCatchBelow && _options.SettleUnverified)
         {
             // Nothing above could answer. Settle with the held answer, as unverified, still drawn for a recheck.
             var index = steps.IndexOf(candidate);
@@ -373,6 +374,8 @@ public sealed class TieredRouter<TInput, TValue> : IReasoningRouter<TInput, TVal
     private static TierStep ToTierStep(RoutedStep<TValue> s) => new(s.Tier.Id, s.Tier.Kind, s.Outcome, s.Detail ?? (s.Outcome == StepOutcome.Abstained ? s.Verdict.Rationale : null))
     {
         Version = s.Tier.Version,
+        Answer = s.Verdict.Answered ? Convert.ToString(s.Verdict.Value, CultureInfo.InvariantCulture) : null,
+        Confidence = s.Verdict.Confidence,
     };
 }
 
@@ -387,6 +390,13 @@ public sealed record TieredRouterOptions
     /// π never reaches 0, or the first wrong answer in a quiet slice is never seen. Default 0.01.
     /// </summary>
     public double MinimumSampleRate { get; init; } = 0.01;
+
+    /// <summary>
+    /// When the policy has expired and no tier above answers, settle with the answer the expired policy held back, marked
+    /// <see cref="PredictionProvenance.Unverified"/>. Off, the decision is refused (<see cref="DecisionNotSettledException"/>): where a missed must-catch
+    /// value costs more than an answer that comes later. On by default.
+    /// </summary>
+    public bool SettleUnverified { get; init; } = true;
 
     /// <summary>Time source for snapshot expiry. Defaults to <see cref="DateTimeOffset.UtcNow"/>.</summary>
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;

@@ -109,6 +109,12 @@ public sealed record TierStep(string TierId, JudgeKind Kind, StepOutcome Outcome
 {
     /// <summary>The version of the tier that gave the verdict; null on a step recorded before it was kept.</summary>
     public string? Version { get; init; }
+
+    /// <summary>What it answered, as text; null when it abstained, or on a step recorded before it was kept.</summary>
+    public string? Answer { get; init; }
+
+    /// <summary>How sure it was, when it said.</summary>
+    public double? Confidence { get; init; }
 }
 
 /// <summary>The recheck draw for a settled decision.</summary>

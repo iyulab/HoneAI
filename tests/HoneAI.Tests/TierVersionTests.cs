@@ -225,6 +225,42 @@ public sealed class TierVersionTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnderAnExpiredPolicy_WithNobodyAbove_TheHeldAnswerSettlesOnlyWhereTheHostLetsIt(bool settleUnverified)
+    {
+        var state = await EarnedAndApproved();
+        var model = Judge.From<int, string>(new Tier { Id = "model", Kind = JudgeKind.Ml, Version = "?", CostRank = 1 },
+            (_, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Answer("normal", 0.9, version: _served)));
+        var gone = Judge.From<int, string>(new Tier { Id = "person", Kind = JudgeKind.Human, Version = "1", CostRank = 2 },
+            (_, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Abstain("away")));
+        var router = new TieredRouter<int, string>([model, gone], Settlement, SliceKey.From<int>("k", _ => "line-a"), n => $"d{n}", () => state.InForce,
+            new TieredRouterOptions { Clock = () => Start + 6 * Week, SettleUnverified = settleUnverified });
+
+        if (settleUnverified)
+        {
+            Assert.True((await router.DecideAsync(1)).Prediction.Provenance.Unverified);
+            return;
+        }
+        var refused = await Assert.ThrowsAsync<DecisionNotSettledException>(() => router.DecideAsync(1));
+        // What the tier below said is not lost with the refusal.
+        Assert.Equal(("normal", 0.9, _served), (refused.Path[0].Answer, refused.Path[0].Confidence, refused.Path[0].Version));
+        Assert.Null(refused.Path[1].Answer);
+    }
+
+    [Fact]
+    public async Task TheHistory_HoldsEveryCloseAndEveryWord_InOrder()
+    {
+        await EarnedAndApproved();
+        var history = new List<WindowCloseState>();
+        await foreach (var kept in State.HistoryAsync(TestContext.Current.CancellationToken))
+            history.Add(kept);
+
+        Assert.Equal([null, null, "kim", null], history.Select(h => h.Decided?.By));
+        Assert.Equal([1, 2, 2, 3], history.Select(h => (h.ClosedAt!.Value - Start) / Week));
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "{\"error\":\"no\"}", "token")]
     [InlineData(HttpStatusCode.TooManyRequests, "{\"error\":\"slow down\"}", "request limit")]
     [InlineData(HttpStatusCode.NotFound, "{\"error\":\"No production model for 'default'\"}", "No production model")]

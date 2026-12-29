@@ -65,6 +65,13 @@ public sealed class JsonlWindowCloseState : IWindowCloseState
         return state;
     }
 
+    /// <summary>
+    /// Every state kept, oldest first: one per close, per look that was kept and per word of a person (<see cref="WindowCloseState.Decided"/> says which).
+    /// Read it for how a standing came to be. A line a crash cut short is skipped.
+    /// </summary>
+    public IAsyncEnumerable<WindowCloseState> HistoryAsync(CancellationToken cancellationToken = default)
+        => JsonlFile.ReadAsync<WindowCloseState>(_path, cancellationToken);
+
     /// <inheritdoc />
     public async ValueTask SaveAsync(WindowCloseState state, CancellationToken cancellationToken = default)
     {
