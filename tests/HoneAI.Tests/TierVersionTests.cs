@@ -316,6 +316,23 @@ public sealed class TierVersionTests : IDisposable
         Assert.Equal("p-1", verdict.Annotations![MLoopFeedbackSink<string>.PredictionIdAnnotation]);
     }
 
+    [Theory]
+    [InlineData("Column 'temp' is missing from 1 of 1 row(s); it is read as a missing value.", false, false)]
+    [InlineData("Column 'temp' is missing from 1 of 1 row(s); it is read as a missing value.", true, true)]
+    [InlineData("These predictions were not logged, so they carry no predictionId: disk full", false, true)]
+    public async Task ARowTheServerWarnedAbout_IsNotAnswered_UnlessTheProgramSaysSo(string warning, bool answerIncomplete, bool answered)
+    {
+        var body = $$"""{"experimentId":"exp-007","predictions":[{"predictedLabel":"normal","confidence":0.99}],"warnings":["{{warning}}"]}""";
+        var judge = new MLoopJudge<int>(Client(HttpStatusCode.OK, body), n => new MLoopPredictionRequest(new Dictionary<string, object?> { ["x"] = n }))
+        { AnswerIncompleteRows = answerIncomplete };
+
+        var verdict = await judge.JudgeAsync(1, new JudgeContext { DecisionId = "d", SliceKey = "s" });
+
+        Assert.Equal(answered, verdict.Answered);
+        if (!answered)
+            Assert.Contains("'temp' is missing", verdict.Rationale, StringComparison.Ordinal);
+    }
+
     private static HttpMLoopClient Client(HttpStatusCode? status, string body)
         => new(new HttpClient(new Answers(status, body)) { BaseAddress = new Uri("http://localhost:5000/") });
 

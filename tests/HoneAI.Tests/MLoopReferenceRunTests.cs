@@ -118,6 +118,12 @@ public sealed class MLoopReferenceRunTests : IAsyncLifetime
             part => new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1, ["x2"] = part.X2 }, InputContract: "parts/1"));
         var teacher = Judge.From<Part, string>(Teacher, (part, _, _) => ValueTask.FromResult(JudgeVerdict<string>.Answer(part.Truth)));
 
+        // A row without a column of the model is answered by the server with a warning, and not by the tier.
+        var halfRow = new MLoopJudge<Part>(client, part => new MLoopPredictionRequest(new Dictionary<string, object?> { ["x1"] = part.X1 }, InputContract: "parts/1"));
+        var half = await halfRow.JudgeAsync(new Part(1), new JudgeContext { DecisionId = "half", SliceKey = "line-a" });
+        Assert.False(half.Answered);
+        Assert.Contains("'x2' is missing", half.Rationale, StringComparison.Ordinal);
+
         // The stores a host keeps between runs.
         var rechecksPath = Path.Combine(_dir, "rechecks.jsonl");
         var plantsPath = Path.Combine(_dir, "plants.jsonl");

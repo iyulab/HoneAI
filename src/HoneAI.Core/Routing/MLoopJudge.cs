@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -19,6 +20,11 @@ namespace HoneAI.Routing;
 /// limit reached — so a decision goes up and the record tells it from one the model was not allowed to settle. A mistake in the
 /// row itself (400) abstains with what the server said. The id MLoop logged the prediction under is kept with the verdict
 /// (<see cref="MLoopFeedbackSink{TValue}.PredictionIdAnnotation"/>), for feedback.
+/// <para>
+/// MLoop answers a row that lacks a column of the model, or holds a value there that it cannot read or never saw, as if the value were missing, and says so in
+/// a warning; the answer looks as sure as any other. Trust was earned on whole rows, so the judge abstains with that warning, unless
+/// <see cref="AnswerIncompleteRows"/> is set.
+/// </para>
 /// <para>
 /// After a call that did not reach the server or got no answer in time, the server is not asked again for <see cref="PauseAfterFailure"/>: the judge abstains
 /// at once with the same reason. Finding out costs seconds each time (a refused connection takes about two on Windows, a silent server the whole
@@ -49,6 +55,12 @@ public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
 
     /// <summary>The tier. Its version is <see cref="NotAnswered"/>; a decision carries the version that answered.</summary>
     public Tier Tier { get; }
+
+    /// <summary>
+    /// Give the model's answer also for a row MLoop warned about a column of. For a model that was trained on rows with gaps and meets them every day;
+    /// a column that disappears altogether then goes unnoticed as well. Default <see langword="false"/>.
+    /// </summary>
+    public bool AnswerIncompleteRows { get; init; }
 
     /// <summary>How long the server is left alone after it could not be reached or did not answer in time. Default 5 seconds; zero asks it every time.</summary>
     public TimeSpan PauseAfterFailure { get; init; } = TimeSpan.FromSeconds(5);
@@ -84,11 +96,16 @@ public sealed class MLoopJudge<TInput> : IJudge<TInput, string>
         var version = result.Model?.Version;
         if (!result.Outputs.TryGetValue("predictedLabel", out var label) || label?.ToString() is not { Length: > 0 } value)
             return JudgeVerdict<string>.Abstain("MLoop's answer names no class: the served model is not a classifier", version: version);
+        if (!AnswerIncompleteRows && result.Warnings?.FirstOrDefault(AboutTheRow) is { } warning)
+            return JudgeVerdict<string>.Abstain($"the row is not what the model was trained on: {warning.TrimEnd('.')}", version: version);
         return JudgeVerdict<string>.Answer(value, answer.Provenance.Confidence, version: version,
             annotations: result.PredictionId is { Length: > 0 } id
                 ? new Dictionary<string, string> { [MLoopFeedbackSink<string>.PredictionIdAnnotation] = id }
                 : null);
     }
+
+    // MLoop begins every warning about a value of the row with its column; the others are about the log or the model's files.
+    private static bool AboutTheRow(string warning) => warning.StartsWith("Column '", StringComparison.Ordinal);
 
     private JudgeVerdict<string> Silent(string reason)
     {

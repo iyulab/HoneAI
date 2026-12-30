@@ -202,7 +202,7 @@ public sealed class HttpMLoopClient : IMLoopClient
         outputs.Remove("predictionId");
         var predictionId = String(row, "predictionId");
         return new TracedPrediction<MLoopPredictionResult>(
-            new MLoopPredictionResult(outputs, predictionId, ModelOf(root), UncheckedContractOf(root)), provenance);
+            new MLoopPredictionResult(outputs, predictionId, ModelOf(root), UncheckedContractOf(root), Strings(root, "warnings") is { Count: > 0 } said ? said : null), provenance);
     }
 
     // The envelope's inputContractUnchecked: the answer was given without the contract being compared.

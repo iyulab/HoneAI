@@ -147,9 +147,13 @@ public sealed record MLoopModel(string? ExperimentId, string? Sha256)
 /// one — a model trained before contracts were named, or a request that named none. <see langword="null"/> when both named the
 /// same one or neither did.
 /// </param>
+/// <param name="Warnings">
+/// What MLoop says about the request beside the answer: a column of the model the row did not hold, a value that is no number where one was
+/// expected or that training never saw, a prediction that was not logged. The answer reads as sure as one without. Null when it said nothing.
+/// </param>
 public sealed record MLoopPredictionResult(
     IReadOnlyDictionary<string, object?> Outputs, string? PredictionId = null, MLoopModel? Model = null,
-    MLoopUncheckedInputContract? InputContractUnchecked = null);
+    MLoopUncheckedInputContract? InputContractUnchecked = null, IReadOnlyList<string>? Warnings = null);
 
 /// <summary>An input contract MLoop could not check (its <c>inputContractUnchecked</c>): which side named one.</summary>
 /// <param name="Requested">The contract the request named; <see langword="null"/> when it named none.</param>
