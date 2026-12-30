@@ -39,9 +39,9 @@ public sealed record LineWeek
 /// <param name="NotEarned">The model was in shadow on the line.</param>
 /// <param name="OtherVersion">The answer came from another version of the model than the one that earned the line.</param>
 /// <param name="MustCatch">The model said something that always goes to the judge.</param>
-/// <param name="ModelUnavailable">The model could not be asked, or had no answer.</param>
+/// <param name="ModelUnavailable">The model gave no answer: it could not be asked, or the row was not whole.</param>
 /// <param name="PolicyExpired">The week before was never closed.</param>
-/// <param name="Reasons">Why the model could not be asked, and how often.</param>
+/// <param name="Reasons">Why the model gave no answer, and how often.</param>
 public sealed record WentUp(int NotEarned, int OtherVersion, int MustCatch, int ModelUnavailable, int PolicyExpired, IReadOnlyDictionary<string, int> Reasons);
 
 /// <summary>The numbers a close rests on. A second look drawn with probability p counts 1/p; everything else counts 1.</summary>

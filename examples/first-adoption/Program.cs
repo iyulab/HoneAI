@@ -194,7 +194,7 @@ void Print(WeekReport week)
     {
         Console.WriteLine($"  line {line.Line}   {line.Decisions} decisions: {line.ByModel} by the model, {line.ByJudge} by the judge{(line.Refused > 0 ? $", {line.Refused} refused" : "")}");
         var up = line.WentUp;
-        var reasons = new (int Count, string Why)[] { (up.NotEarned, "in shadow"), (up.MustCatch, $"must be caught"), (up.OtherVersion, "another version of the model than the one that earned the line"), (up.PolicyExpired, "the policy had expired"), (up.ModelUnavailable, "the model could not be asked") };
+        var reasons = new (int Count, string Why)[] { (up.NotEarned, "in shadow"), (up.MustCatch, $"must be caught"), (up.OtherVersion, "another version of the model than the one that earned the line"), (up.PolicyExpired, "the policy had expired"), (up.ModelUnavailable, "the model gave no answer") };
         if (reasons.Any(r => r.Count > 0))
             Console.WriteLine($"           went to the judge: {string.Join(", ", reasons.Where(r => r.Count > 0).Select(r => $"{r.Count} {r.Why}"))}");
         foreach (var (why, count) in up.Reasons)
@@ -219,7 +219,7 @@ static string Standing(Found f, LineWeek week) => f.Waits ? $"READY: {f.Reason}"
 
 static string NothingChecked(LineWeek week)
     => week.Decisions == 0 ? "nothing was decided here"
-    : week.WentUp.ModelUnavailable == week.Decisions ? "it gave none, as it could not be asked"
+    : week.WentUp.ModelUnavailable == week.Decisions ? "it gave no answer"
     : week.SecondLooks > 0 && week.Unanswered > 0 ? "the judge gave no answer to the second looks"
     : "none was drawn for a second look";
 
@@ -281,7 +281,7 @@ async Task<int> ShowReport()
         foreach (var l in week.Lines)
             Console.WriteLine($"{week.Closed ?? "(open)",-12}  {l.Line,-4}  {l.Decisions,9}  {l.ByModel,8}  {l.JudgeAnswers + l.SecondLooks + l.KnownAsked,11}  {l.Saved,5}  {l.Found?.Checked,8}  {Percent(l.Found?.Agreement),6}  {l.Found?.Caught,7}  {l.Found?.MissesSeen,6}  {(l.Found is not { } f ? "" : f.Waits ? "ready, waits" : f.To < f.From ? "right lost" : f.To > f.From ? "released" : f.To == TrustState.Shadow ? "judge" : "model")}");
     if (weeks.SelectMany(w => w.Lines).Sum(l => l.WentUp.ModelUnavailable) is > 0 and var unavailable)
-        Console.WriteLine($"{unavailable} decisions went to the judge because the model could not be asked (`loop report <week>` says why).");
+        Console.WriteLine($"{unavailable} decisions went to the judge because the model gave no answer (`loop report <week>` says why).");
     foreach (var week in weeks.Where(w => w.Judge.Qualified == false))
         Console.WriteLine($"{week.Closed}: the judge found {week.Judge.Found} of {week.Judge.Known} known items, too few to teach the model; nothing could be released.");
     Console.WriteLine("`loop report <week>` shows one week, `loop line <line>` how a line's standing came to be, `loop show <id>` one decision.");

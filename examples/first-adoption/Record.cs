@@ -134,10 +134,10 @@ public sealed class Record(string folder)
         const string judged = "It was the judge's answer to a known item: the next `loop close` asks for it again if its week is still open.";
         foreach (var (path, again, remedy) in new (string, bool, Func<string?, string>)[]
         {
-            (DecisionsFile, true, id => $"The decision{(id is null ? "" : $" on {id}")} counts as not made: run its `loop decide` again."),
+            (DecisionsFile, true, id => $"The decision{(id is null ? "" : $" on {id}")} counts as not made: run its `loop decide` again, with a later --as-of if its week is closed."),
             (Path.Combine(folder, "known.jsonl"), false, _ => judged),
             (PolicyFile, false, _ => "The last `loop close`, `loop approve` or `loop decline` does not count: run it again."),
-            (TaughtFile, true, id => $"MLoop may have the answer{(id is null ? "" : $" on {id}")} already: `loop teach` sends it again, and it counts once."),
+            (TaughtFile, false, _ => "MLoop may have that answer already: `loop teach` sends it again, and it counts once."),
         })
         {
             if (!File.Exists(path))
@@ -159,7 +159,7 @@ public sealed class Record(string folder)
                         cut.RemoveAll(c => c.Id == id);
                 }
                 else
-                    cut.Clear();   // a later close or word took its place
+                    cut.Clear();   // a later close or word took its place; `teach` sends everything that is not in its file
             }
             foreach (var (line, id) in cut)
                 yield return (path, line, remedy(id));

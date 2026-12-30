@@ -163,6 +163,7 @@ A second look can find a defect in a part the model already let through. The ans
 | What | What happens |
 |---|---|
 | the server is down, refuses the token or has reached its limit | the judge answers; `decide` says how many decisions that were and why, and `report` counts them apart from those the model was not allowed to settle |
+| a table lacks a column the model reads, or holds a value there that it cannot read or never saw | the model gives no answer to those rows, as it earned its lines on whole ones; the judge answers, and `decide` names the column. If gaps are normal in your data, train with them and set `AnswerIncompleteRows` on the `MLoopJudge` in `Loop.cs` |
 | the judge has no answer | the model still settles what it has earned; the rest is refused, with the reason, and `decide` ends with exit code 1. Run the same line again later: only those are asked. A second look without an answer is not asked again; `decide` and `close` say how many there were |
 | both | everything is refused, with both reasons |
 | the judge has no answer to the known items of a close | the week is not closed, and the message says why and how long the policy lasts. Run the same line again |
