@@ -45,8 +45,9 @@ All notable changes to HoneAI are documented here. The format follows
   it, and what another version answered is not counted. Snapshot content hashes change, as entries name the version.
 - Where every sent-up decision was judged and they are given as records (all at probability 1), the bounds of the miss rate are those of giving their count. They were wider when
   the settled decisions were sampled, as if the caught had been sampled too.
-- Requires IronHive.Agent 0.105.0 (was 0.103.0). A turn whose tool call was cut off at `MaxTokens` ends with the stop reason `OutputLimit` (was `ToolTerminated`), and a call that brings the same
-  result a third time is refused once before it ends the turn.
+- Requires IronHive.Agent 0.106.0 (was 0.103.0). A turn whose tool call was cut off at `MaxTokens` ends with the stop reason `OutputLimit` (was `ToolTerminated`), and a call that brings the same
+  result a third time is refused once before it ends the turn. When the results of several tool calls made at once do not fit the window of the model, the larger ones are sent
+  shortened, with a note of what was left out; the request failed before.
 
 - **A recheck is recorded once per decision, tier and checker** (`RecheckRecord.CheckedBy`); it was once per decision and tier. If you keep rechecks in an
   `IRecheckStore` of your own on a ladder of three tiers or more, add `CheckedBy` to its key. A ledger still counts a decision once
