@@ -151,6 +151,10 @@ public static partial class WindowClose
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' declares {nameof(WindowSlice.SentUpSampled)} and gives a caught count of " +
                     $"{slice.Caught}; the sent-up decisions come in as a sample or as a count, not both.", nameof(input));
+            if (slice.SentUpRate is { } rate && !(slice.SentUpSampled && rate > 0 && rate <= 1))
+                throw new ArgumentException(
+                    $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' gives {nameof(WindowSlice.SentUpRate)} {rate}; it is the rate in (0, 1] of a sample, " +
+                    $"and goes with {nameof(WindowSlice.SentUpSampled)}.", nameof(input));
             if (!slice.SentUpSampled && records.SentUp.Any(r => OfThisSlice(r.TierId, r.SliceKey) && r.DecidedAt >= open.Since && r.DecidedAt < input.Now))
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' has sampled judgments of sent-up decisions in the window and does not " +
@@ -175,7 +179,8 @@ public static partial class WindowClose
             }
             var running = TrustLedger.Compute(TrustLedger.OnePerDecision(records.Rechecks.Where(r => OfThisSlice(r.TierId, r.SliceKey) && OfThisVersion(r.TierVersion)), slice.TeacherTierId), slice.TierId, slice.SliceKey, open.Since, input.Now, open.Caught + slice.Caught,
                 TightenConfidence(slice, input.Looks, input.Confidence) ?? input.Confidence,
-                sentUp: slice.SentUpSampled ? records.SentUp.Where(r => OfThisVersion(r.TierVersion)) : null);
+                sentUp: slice.SentUpSampled ? records.SentUp.Where(r => OfThisVersion(r.TierVersion)) : null,
+                sentUpRate: slice.SentUpRate);
             var signals = new LiveSignals(current, slice.Drifted, slice.VersionProvenNoWorse,
                 TeacherDisqualified: slice.TeacherTierId is { } teacher && disqualified.Contains(teacher));
             var step = TrustLifecycle.Tighten(before, running, signals, TrustController.LifecycleOf(slice.TierId, slice.SliceKey, slice.Lifecycle, input.Policy), input.Now);

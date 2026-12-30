@@ -116,6 +116,12 @@ public static class TrustLedger
     /// null when <paramref name="caught"/> counts them. Not both, and not with <paramref name="knob"/> — a sent-up decision
     /// carries no knob rates to re-weight it by. Agreement is over <paramref name="records"/> alone.
     /// </param>
+    /// <param name="sentUpRate">
+    /// The least probability a decision sent up in the window was judged at, for <paramref name="sentUp"/>: a sample that reached none
+    /// cannot say it, and the lower bounds of the miss rate depend on it. At 1 an empty sample means that nothing was sent up to catch; at 0.1, that
+    /// up to nine in ten catches went unseen. Null reads an empty sample as 1, the side on which a tier that catches nothing loses its right — and so
+    /// may one that keeps its limit.
+    /// </param>
     public static LedgerCell Compute(
         IEnumerable<RecheckRecord> records,
         string tierId,
@@ -125,9 +131,12 @@ public static class TrustLedger
         int caught = 0,
         double confidence = DefaultConfidence,
         string? knob = null,
-        IEnumerable<SentUpRecheck>? sentUp = null)
+        IEnumerable<SentUpRecheck>? sentUp = null,
+        double? sentUpRate = null)
     {
         ArgumentNullException.ThrowIfNull(records);
+        if (sentUpRate is { } given && (sentUp is null || !(given > 0 && given <= 1)))
+            throw new ArgumentOutOfRangeException(nameof(sentUpRate), given, "The rate of a sample of sent-up decisions lies in (0, 1], and is given with the sample.");
         if (caught < 0)
             throw new ArgumentOutOfRangeException(nameof(caught), caught, "The caught count cannot be negative.");
         if (confidence is <= 0 or >= 1)
@@ -168,6 +177,9 @@ public static class TrustLedger
             }
         }
 
+        // The least rate the sent-up decisions were seen at: what was reached says it, and what was declared where that is less or nothing was reached.
+        double? leastSentUpPi = sentUpWindow is { Count: > 0 } ? Math.Min(sentUpWindow.Min(r => r.Probability), sentUpRate ?? 1) : sentUpRate;
+
         var answered = window.Where(r => r.Outcome != RecheckOutcome.UpperFailed).ToList();
         var failed = Copies(window) - Copies(answered);
 
@@ -193,7 +205,7 @@ public static class TrustLedger
         double? missRate = missesEstimated + caught > 0 ? missesEstimated / (missesEstimated + caught) : null;
 
         // Every sent-up decision judged: the records are a count of the caught that also names them.
-        var sentUpWhole = sentUpWindow is { Count: > 0 } && window.Count > 0 && sentUpWindow.All(r => r.Probability >= 1 - 1e-12);
+        var sentUpWhole = sentUpWindow is { Count: > 0 } && window.Count > 0 && leastSentUpPi >= 1 - 1e-12;
         var failedSentUp = 0;
         if (sentUpWhole)
         {
@@ -229,6 +241,8 @@ public static class TrustLedger
             caughtCount = (int)Math.Round(caughtEstimated);
             missRate = missesEstimated + caughtEstimated > 0 ? missesEstimated / (missesEstimated + caughtEstimated) : null;
             var probabilities = window.Select(r => r.Probability).Concat(sentUpWindow.Select(r => r.Probability)).ToList();
+            if (probabilities.Count > 0 && leastSentUpPi is { } least)
+                probabilities.Add(least);
             if (probabilities.Count == 0)
             {
                 missRateUpper = null;
@@ -265,7 +279,7 @@ public static class TrustLedger
                     TeacherLedger.ClopperPearsonLower(Copies(misses), Copies(misses) + seenAsCaught + failedUp, 1 - confidence),
                     BundledMissedShareLower(misses, sentUpWindow, seenAsCaught, 1 - confidence)),
                 settledPi: window.Max(r => r.Probability),
-                sentUpPi: sentUpWindow is { Count: > 0 } ? sentUpWindow.Min(r => r.Probability) : 1);
+                sentUpPi: leastSentUpPi ?? 1);
         }
 
         return new LedgerCell

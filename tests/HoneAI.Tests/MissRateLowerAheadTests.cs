@@ -146,4 +146,70 @@ public class MissRateLowerAheadTests
         Assert.Equal(0, Cell([], 4).MissRateLowerAhead);
         Assert.Null(Cell([]).MissRateLowerAhead);
     }
+
+    // Sent-up decisions sampled one in ten and none drawn: up to that many catches went unseen, and the misses alone do not show the tier over its limit.
+    [Fact]
+    public void ASampleThatReachedNoSentUpDecision_IsReadAtTheRateItWasDrawnAt()
+    {
+        var share = TeacherLedger.ClopperPearsonLower(3, 3, 0.05);
+        LedgerCell At(double? rate) => TrustLedger.Compute([Settled("ok", false, count: 1000), .. Misses(3)], "ml", "s", Start, End, sentUp: [], sentUpRate: rate);
+
+        Assert.Equal(share * 0.1 / (share * 0.1 + (1 - share)), At(0.1).MissRateLowerAhead!.Value, 9);
+        Assert.True(At(0.1).MissRateLower < 0.2);
+        Assert.Equal(share, At(1).MissRateLowerAhead!.Value, 9);
+        Assert.Equal(1, At(1).MissRateLower!.Value, 9);
+        Assert.Equal(At(1).MissRateLowerAhead, At(null).MissRateLowerAhead);
+    }
+
+    [Fact]
+    public void ARateWithoutASample_OrOutsideItsRange_IsRefused()
+    {
+        LedgerCell Of(IEnumerable<SentUpRecheck>? sentUp, double rate) => TrustLedger.Compute(Misses(1), "ml", "s", Start, End, sentUp: sentUp, sentUpRate: rate);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => Of(null, 0.5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Of([], 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Of([], 1.1));
+    }
+
+    /// <summary>Both lower bounds pass the true miss rate in no more than 5 % of thin windows, and still show a tier that catches nothing.</summary>
+    [Theory]
+    [InlineData(0.4, 0.5, 0.2, 10)]
+    [InlineData(0.4, 0.9, 0.1, 20)]
+    [InlineData(0.3, 0.9, 0.1, 20)]
+    [InlineData(0.1, 1.0, 0.1, 30)]
+    public void InThinWindows_TheLowerBoundsHoldTheirLevel(double missChance, double settledRate, double sentUpRate, int mustCatch)
+    {
+        const int runs = 4000;
+        var random = new Random(5);
+        (int Ahead, int Window) Over(double chance, double limit)
+        {
+            int ahead = 0, window = 0;
+            for (var run = 0; run < runs; run++)
+            {
+                int missed = 0, seen = 0, caught = 0;
+                for (var i = 0; i < mustCatch; i++)
+                {
+                    if (random.NextDouble() < chance)
+                    {
+                        missed++;
+                        if (random.NextDouble() < settledRate) seen++;
+                    }
+                    else if (random.NextDouble() < sentUpRate)
+                        caught++;
+                }
+                var cell = TrustLedger.Compute([Settled("ok", false, settledRate, count: 100), .. Misses(seen, settledRate)], "ml", "s", Start, End,
+                    sentUp: Enumerable.Range(0, caught).Select(i => SentUp($"c{i}", pi: sentUpRate)).ToList(), sentUpRate: sentUpRate);
+                if (cell.MissRateLowerAhead > limit) ahead++;
+                if (cell.MissRateLower > (limit < chance ? limit : (double)missed / mustCatch)) window++;
+            }
+            return (ahead, window);
+        }
+
+        var right = Over(missChance, missChance);
+        Assert.True(right.Ahead <= 0.05 * runs, $"for decisions to come: over the truth in {right.Ahead} of {runs} windows");
+        Assert.True(right.Window <= 0.05 * runs, $"in the window: over the truth in {right.Window} of {runs} windows");
+        var blind = Over(1, 0.10);
+        Assert.True(blind.Ahead > 0.9 * runs, $"a tier that catches nothing was shown over a limit of 0.10 in {blind.Ahead} of {runs} windows");
+        Assert.True(blind.Window > 0.9 * runs, $"a tier that catches nothing was shown over a limit of 0.10 in the window in {blind.Window} of {runs}");
+    }
 }

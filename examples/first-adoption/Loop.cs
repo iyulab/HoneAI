@@ -165,7 +165,10 @@ public sealed class Loop : IDisposable
         {
             var week = decisions.Where(d => d.Line == line && d.At >= from).ToList();
             // The model's version is left out: it is read from the answers, as the server may have been given another one.
-            return new WindowSlice(Model, line, Pool, new SliceTraffic(week.Count, week.Sum(d => d.SentUp.Count))) { TeacherTierId = Judge, SentUpSampled = true };
+            return new WindowSlice(Model, line, Pool, new SliceTraffic(week.Count, week.Sum(d => d.SentUp.Count))) 
+            {
+                TeacherTierId = Judge, SentUpSampled = true, SentUpRate = 1,   // the judge answers all that the model sends up
+            };
         }).ToList();
         return await new WindowCloser(rechecks, _record.Known, _record.Policy, sentUp).CloseAsync(new WindowCloseInput
         {

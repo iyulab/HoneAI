@@ -164,6 +164,31 @@ public class WindowCloseSentUpTests
         Assert.Equal(TrustState.Active, asSample.Step.To);
     }
 
+    // Six misses and no sent-up decision reached: over a limit of 0.3 if nothing was sent up, not shown if one in twenty was looked at.
+    [Theory]
+    [InlineData(null, TrustState.Shadow)]
+    [InlineData(1.0, TrustState.Shadow)]
+    [InlineData(0.05, TrustState.Active)]
+    public void AnEmptySample_IsReadAtTheRateTheSliceDeclares(double? rate, TrustState expected)
+    {
+        var settled = Enumerable.Range(0, 1000).Select(i => Settled(i, miss: i < 6)).ToList();
+        var slice = Sampled() with { SentUpRate = rate };
+
+        Assert.Equal(expected, Assert.Single(WindowClose.Run(Input(slice, missLimit: 0.3), Records(settled), At(TrustState.Active)).Step.Slices).Step.To);
+    }
+
+    [Theory]
+    [InlineData(true, 0.0)]
+    [InlineData(true, 1.5)]
+    [InlineData(false, 0.5)]
+    public void ARateThatIsNoneOfASample_IsRefused(bool sampled, double rate)
+    {
+        var slice = (sampled ? Sampled() : Counted(3)) with { SentUpRate = rate };
+
+        var refused = Assert.Throws<ArgumentException>(() => WindowClose.Run(Input(slice), Records(OneMissAmong(10)), At(TrustState.Shadow)));
+        Assert.Contains(nameof(WindowSlice.SentUpRate), refused.Message);
+    }
+
     [Fact]
     public void ACountOnASampledSlice_IsRefused()
     {

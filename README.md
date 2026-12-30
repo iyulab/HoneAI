@@ -225,7 +225,9 @@ the next close issues a new one.
 those only by sample — one queue over settled and sent-up decisions alike (`PoolItem.SentUp`, below) — declare
 `SentUpSampled` on the slice, keep `PoolAccount.SentUp` in an `ISentUpRecheckStore` beside the rechecks, and give that
 store to the closer. The slice is then computed from the sample, an empty one included; passing the seen ones as
-`Caught` instead would weight the misses by 1/π and not the confirmations.
+`Caught` instead would weight the misses by 1/π and not the confirmations. Say with `SentUpRate` how small a share of them the tier above
+judges: a window that reached none cannot tell "nothing was sent up" from "nothing was drawn", and without the rate it is read as the first, so a tier
+within its limit may be put back.
 
 Declare it too where the tier above judges them all but decisions come in bundles — several photographs of one part, the lines of
 one order. Keep `RecheckRecords.SentUpCaught(decision, policy, bundleKey)` in that store instead of adding up `CaughtBy`, and name the same

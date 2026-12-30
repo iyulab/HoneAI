@@ -54,6 +54,9 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Fixed
 
+- **A tier within its limit could be put back because no decision it had sent up was drawn.** Where the tier above judges the sent-up decisions by sample, a window that reached none of them was read
+  as if nothing had been sent up, so every catch went uncounted: with one in ten drawn and twenty decisions to catch, the lower bounds of the miss rate passed the truth in 28 % of windows instead
+  of 5 %. **Give the rate** with the new `WindowSlice.SentUpRate` (`sentUpRate` of `TrustLedger.Compute`): they hold, and a tier that catches nothing still loses its right. Without it, as before.
 - **Under an expired policy, a must-catch decision the tier missed was counted as one it caught.** The tier's answer was held back and the decision went up, so it read as sent up. It is
   recorded as in shadow now, and the answer above checks it.
 - **A line cut short in a file of rechecks, planted items or pooled items stopped every read of it** with a `JsonException` (`JsonlRecheckStore`, `JsonlSentUpRecheckStore`, `JsonlPlantStore`,

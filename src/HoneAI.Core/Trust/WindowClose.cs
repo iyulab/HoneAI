@@ -72,6 +72,14 @@ public sealed record WindowSlice(string TierId, string SliceKey, string Pool, Sl
     /// </summary>
     public bool SentUpSampled { get; init; }
 
+    /// <summary>
+    /// The least probability a decision this tier sent up in the window was judged at (<see cref="TrustLedger.Compute"/>), with
+    /// <see cref="SentUpSampled"/>: 1 where the tier above judges them all, π × the reach where a pool samples them. Give it wherever the sample is
+    /// thin. A window that reached no sent-up decision cannot tell «nothing was sent up» from «nothing was drawn»; left out, it is read as the first, and a tier
+    /// that keeps its limit may be put back on misses whose catches nobody looked at.
+    /// </summary>
+    public double? SentUpRate { get; init; }
+
     /// <summary>The tier's inputs or answers have moved (<see cref="StalenessWatch.Drifted"/> on the consumer's drift reading).</summary>
     /// <remarks>
     /// It takes a <see cref="TrustState.Stable"/> slice back to <see cref="TrustState.Active"/>, and no work away from an active one, which is
@@ -456,6 +464,10 @@ public static partial class WindowClose
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' declares {nameof(WindowSlice.SentUpSampled)} and gives a caught count of " +
                     $"{slice.Caught}; the sent-up decisions come in as a sample or as a count, not both.", nameof(input));
+            if (slice.SentUpRate is { } rate && !(slice.SentUpSampled && rate > 0 && rate <= 1))
+                throw new ArgumentException(
+                    $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' gives {nameof(WindowSlice.SentUpRate)} {rate}; it is the rate in (0, 1] of a sample, " +
+                    $"and goes with {nameof(WindowSlice.SentUpSampled)}.", nameof(input));
             if (!slice.SentUpSampled && records.SentUp.Any(r => OfThisSlice(r.TierId, r.SliceKey) && r.DecidedAt >= WindowStart(slice, state, from, input.LooksBetweenCloses) && r.DecidedAt < input.Now))
                 throw new ArgumentException(
                     $"Tier '{slice.TierId}' in slice '{slice.SliceKey}' has sampled judgments of sent-up decisions in the window and does not " +
@@ -483,7 +495,7 @@ public static partial class WindowClose
             if (mixed is not null)
                 others.Add(mixed);
             LedgerCell Cell(IEnumerable<RecheckRecord> counted, double at) => TrustLedger.Compute(
-                counted, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: sentUp);
+                counted, slice.TierId, slice.SliceKey, since, input.Now, caught, at, sentUp: sentUp, sentUpRate: slice.SentUpRate);
             // Released on what the declared teacher judged; tightened on everything, as disagreement with any tier above is a warning.
             var othersNamed = mixed is { ByTier.Count: > 0 };
             var cell = Cell(othersNamed ? rechecks.Where(r => r.CheckedBy is null || r.CheckedBy == slice.TeacherTierId) : rechecks, input.Confidence);
