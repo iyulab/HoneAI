@@ -8,6 +8,9 @@ All notable changes to HoneAI are documented here. The format follows
 
 ### Added
 
+- **A judge is not asked the same question again and again.** Items that are near copies of one another can name their bundle (`ProbeCandidate.BundleKey`), and
+  `ProbePolicy.MaximumPerBundle` says how many of one bundle a judge is asked by a method in one plan. `Probe.Probability` stays the chance of the item itself, so estimates weighted by 1/π
+  count the whole bundle. Without a limit the selection is as before.
 - **A standing belongs to the version of the model that earned it.** A judge can say which version gave its verdict (`JudgeVerdict.Version`), a snapshot which version each standing
   is of (`PolicyEntry.TierVersion`), and the router settles nothing when the two differ: the answer is recorded as in shadow and the reason names both. Before, a model promoted on
   the server while a program ran settled decisions on the standing of the one it replaced. The close counts only the rechecks of the version it judges (`RecheckRecord.TierVersion`,

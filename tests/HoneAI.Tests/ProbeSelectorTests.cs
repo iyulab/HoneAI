@@ -54,6 +54,77 @@ public class ProbeSelectorTests
         Assert.All(flat.Probes, p => Assert.Equal(0.2, p.Probability, 12));
     }
 
+    private static List<ProbeCandidate> OneLargeBundleAndOthers(JudgeIdentity? target = null) =>
+        Enumerable.Range(0, 60).Select(i => Candidate(i, i < 40 ? 1 + i % 3 : 1, target: target) with { BundleKey = i < 40 ? "same-shape" : null }).ToList();
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void OfABundle_AJudgeIsAskedAtMostTheLimit_AndWeightingByTheProbabilityCountsEveryItem(int most)
+    {
+        var candidates = OneLargeBundleAndOthers();
+        var policy = Policy(budget: 8) with { MaximumPerBundle = most };
+        const int Plans = 4000;
+        double total = 0, inBundle = 0;
+        var timesDrawn = new int[candidates.Count];
+        ProbePlan? plan = null;
+        for (var v = 0; v < Plans; v++)
+        {
+            plan = ProbeSelector.Select(candidates, policy, $"w-{v}");
+            Assert.True(plan.Drawn.Count(p => p.Candidate.BundleKey is not null) <= most);
+            total += plan.Drawn.Sum(p => 1 / p.Probability);
+            inBundle += plan.Drawn.Where(p => p.Candidate.BundleKey is not null).Sum(p => 1 / p.Probability);
+            for (var i = 0; i < candidates.Count; i++)
+                timesDrawn[i] += plan.Probes[i].Drawn ? 1 : 0;
+        }
+
+        Assert.InRange(total / Plans, 57, 63);          // sixty items
+        Assert.InRange(inBundle / Plans, 37, 43);       // forty of them in the bundle
+        Assert.Equal(60, plan!.Probes.Count);           // the ones not drawn come back too, with their probability
+        Assert.Equal(8, plan.Probes.Sum(p => p.Probability), 9);
+        Assert.Equal(8, plan.Expected[("tenant-a", ProbeMethod.Recheck)], 9);
+        // Every item of the bundle has the same chance whatever its own value, and is drawn as often as it says.
+        var pi = plan.Probes[0].Probability;
+        Assert.All(plan.Probes.Take(40), p => Assert.Equal(pi, p.Probability, 12));
+        Assert.Equal(pi, timesDrawn.Take(40).Sum() / (40.0 * Plans), 2);
+    }
+
+    [Fact]
+    public void ABundleNoLargerThanTheLimit_AndAPolicyWithoutOne_SelectAsIfThereWereNoKeys()
+    {
+        var keyed = OneLargeBundleAndOthers();
+        var plain = keyed.Select(c => c with { BundleKey = null }).ToList();
+        var expected = ProbeSelector.Select(plain, Policy(budget: 8), "w-1").Probes.Select(p => (p.Probability, p.Drawn)).ToList();
+
+        Assert.Equal(expected, ProbeSelector.Select(keyed, Policy(budget: 8), "w-1").Probes.Select(p => (p.Probability, p.Drawn)));
+        Assert.Equal(expected, ProbeSelector.Select(keyed, Policy(budget: 8) with { MaximumPerBundle = 40 }, "w-1").Probes.Select(p => (p.Probability, p.Drawn)));
+    }
+
+    [Fact]
+    public void TheLimitIsOfOneJudge_TheFloorIsOfTheBundle_AndTheOrderOfTheCandidatesChangesNothing()
+    {
+        var policy = Policy(budget: 500) with { MaximumPerBundle = 1 };
+        var two = OneLargeBundleAndOthers().Concat(OneLargeBundleAndOthers(Person)).ToList();
+        var plan = ProbeSelector.Select(two, policy, "w-1");
+        Assert.Equal(1, plan.Drawn.Count(p => p.Candidate.BundleKey is not null && p.Candidate.Target == Llm));
+        Assert.Equal(1, plan.Drawn.Count(p => p.Candidate.BundleKey is not null && p.Candidate.Target == Person));
+        Assert.Equal(1.0 / 40, plan.Probes[0].Probability, 12);
+
+        var reversed = ProbeSelector.Select(Enumerable.Reverse(two).ToList(), policy, "w-1");
+        Assert.Equal(plan.Drawn.Select(p => (p.Candidate.DecisionId, p.Candidate.Target)).ToHashSet(),
+            reversed.Drawn.Select(p => (p.Candidate.DecisionId, p.Candidate.Target)).ToHashSet());
+
+        var worthless = two.Select(c => c with { Value = c.BundleKey is null ? 1 : 0 }).ToList();
+        Assert.Equal(0.01 / 40, ProbeSelector.Select(worthless, Policy(budget: 8) with { MaximumPerBundle = 1 }, "w-1").Probes[0].Probability, 12);
+    }
+
+    [Fact]
+    public void ALimitUnderOne_OrABlankKey_IsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProbeSelector.Select([Candidate(0, 1)], Policy(budget: 1) with { MaximumPerBundle = 0 }, "w-1"));
+        Assert.Throws<ArgumentException>(() => ProbeSelector.Select([Candidate(0, 1) with { BundleKey = " " }], Policy(budget: 1), "w-1"));
+    }
+
     [Fact]
     public void APoolBudgetIsSharedBetweenMethods_ByShareOrEqually_AndEachMethodHasItsOwnProbabilities()
     {

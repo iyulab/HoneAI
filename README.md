@@ -397,7 +397,8 @@ ranking signal from costing much.
 Which items to put to which judge by which method — recheck, double check, repeat, plant, anchoring — is one
 policy: `ProbeSelector.Select` takes the candidates (each with a value you compute) and the pools' budgets, and gives
 each probe its probability π and a replayable draw. Priority enters only through π, so weighting by 1/π keeps the
-measurement unbiased; each method keeps its own π and its own denominator in the ledger. How a probe is put is the
+measurement unbiased; each method keeps its own π and its own denominator in the ledger. Items that are near copies of one
+another name their bundle (`BundleKey`), and `MaximumPerBundle` keeps a judge from being asked more than that many of it in one plan. How a probe is put is the
 adapter's, and that is all that differs by kind of judge: `ProbeDispatch.RunAsync(plan, adapters)` hands each drawn probe to
 the first `IProbeAdapter` that accepts its target and method — `MachineProbeAdapter` calls a tier of the router
 (blind, or shown an answer for anchoring), `PoolProbeAdapter` sets a recheck or a plant in the recheck pool at the probe's own

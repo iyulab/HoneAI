@@ -52,6 +52,12 @@ public sealed record ProbeCandidate
     /// zero makes every candidate equally worth asking.
     /// </summary>
     public double Value { get; init; } = 1;
+
+    /// <summary>
+    /// What makes items near copies of one another for a judge — one shape of input, one part photographed several times. Null: the item
+    /// stands alone. Read only where <see cref="ProbePolicy.MaximumPerBundle"/> is set.
+    /// </summary>
+    public string? BundleKey { get; init; }
 }
 
 /// <summary>How many probes each pool pays for, and how the pool is shared between methods.</summary>
@@ -73,6 +79,19 @@ public sealed record ProbePolicy
     /// Taken from the budget first, down to the budget's share per candidate.
     /// </summary>
     public double MinimumProbability { get; init; } = 0.01;
+
+    /// <summary>
+    /// The most items of one bundle (<see cref="ProbeCandidate.BundleKey"/>) one judge is asked by one method in one plan, 1 or more. Null: no
+    /// limit, and the keys are not read.
+    /// </summary>
+    /// <remarks>
+    /// A bundle with more items than this is drawn in two steps. First as many as the limit are taken from it at random, each with the same chance;
+    /// then each of those is drawn like any other candidate, with the <b>largest value in the bundle</b> — the value of the item taken would
+    /// make the second step depend on the first. <see cref="Probe.Probability"/> is the chance of both steps together. The floor
+    /// (<see cref="MinimumProbability"/>) holds for the second step, so an item of a large bundle can have less: of forty items with
+    /// a limit of one, a fortieth. One answer out of such a bundle then weighs much in an estimate weighted by 1/π.
+    /// </remarks>
+    public int? MaximumPerBundle { get; init; }
 }
 
 /// <summary>
@@ -82,7 +101,7 @@ public sealed record ProbePolicy
 /// </summary>
 /// <param name="Candidate">What was put forward.</param>
 /// <param name="Probability">π — the chance it had of being drawn, in (0, 1].</param>
-/// <param name="Drawn">Whether it was drawn: a uniform number fixed by the item, the method, the judge and the plan version is under π.</param>
+/// <param name="Drawn">Whether it was drawn: fixed by the item, the method, the judge and the plan version — and, for an item of a bundle larger than the policy's limit, by the other items of the bundle.</param>
 public sealed record Probe(ProbeCandidate Candidate, double Probability, bool Drawn);
 
 /// <summary>A selection: every candidate with its probability and draw, and what each (pool, method) was expected to spend.</summary>
@@ -116,6 +135,8 @@ public static class ProbeSelector
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
         if (!(policy.MinimumProbability > 0 && policy.MinimumProbability <= 1))
             throw new ArgumentOutOfRangeException(nameof(policy), policy.MinimumProbability, "The minimum probability lies in (0, 1].");
+        if (policy.MaximumPerBundle is < 1)
+            throw new ArgumentOutOfRangeException(nameof(policy), policy.MaximumPerBundle, "The most items of a bundle is 1 or more.");
         if (policy.MethodShares is { } shares && (shares.Values.Any(s => !(s >= 0 && s <= 1)) || shares.Values.Sum() > 1 + 1e-9))
             throw new ArgumentException("Method shares are each in [0, 1] and sum to at most 1.", nameof(policy));
         foreach (var c in candidates)
@@ -123,12 +144,15 @@ public static class ProbeSelector
             ArgumentNullException.ThrowIfNull(c, nameof(candidates));
             if (!(c.Value >= 0) || double.IsInfinity(c.Value))
                 throw new ArgumentException($"The value of '{c.DecisionId}' is {c.Value}; a value is a finite number of 0 or more.", nameof(candidates));
+            if (c.BundleKey is not null && string.IsNullOrWhiteSpace(c.BundleKey))
+                throw new ArgumentException($"The bundle key of '{c.DecisionId}' is blank; an item that stands alone has none.", nameof(candidates));
             if (!policy.PoolBudgets.ContainsKey(c.Pool))
                 throw new ArgumentException($"Pool '{c.Pool}' has no budget.", nameof(candidates));
         }
         if (candidates.GroupBy(c => (c.DecisionId, c.Target, c.Method)).FirstOrDefault(g => g.Count() > 1) is { } twice)
             throw new ArgumentException($"'{twice.Key.DecisionId}' is put to {twice.Key.Target} by {twice.Key.Method} twice.", nameof(candidates));
 
+        var bundles = policy.MaximumPerBundle is { } most ? TakeFromBundles(candidates, most, version) : [];
         var probabilities = new double[candidates.Count];
         var expected = new Dictionary<(string, ProbeMethod), double>();
         foreach (var pool in candidates.Select((c, i) => (c, i)).GroupBy(x => x.c.Pool, StringComparer.Ordinal))
@@ -139,22 +163,55 @@ public static class ProbeSelector
                 var budget = policy.PoolBudgets[pool.Key] * (policy.MethodShares is { } s
                     ? s.GetValueOrDefault(group.Key)
                     : 1.0 / methods.Count);
-                var items = group.ToList();
+                var items = group.Where(x => !bundles.TryGetValue(x.i, out var b) || b.Taken).ToList();
                 if (!(budget > 0))
                     throw new ArgumentException(
                         $"{group.Key} has no budget in pool '{pool.Key}'; a candidate that cannot be drawn cannot be weighted either.", nameof(candidates));
-                var allocated = Allocate(items.Select(x => x.c.Value).ToList(), budget, policy.MinimumProbability);
+                var allocated = Allocate(items.Select(x => bundles.TryGetValue(x.i, out var b) ? b.Value : x.c.Value).ToList(), budget, policy.MinimumProbability);
                 for (var k = 0; k < items.Count; k++)
-                    probabilities[items[k].i] = allocated[k];
+                {
+                    // Items of one bundle have one value, so what one of them was allocated is what each would have been.
+                    if (bundles.TryGetValue(items[k].i, out var bundle))
+                        bundle.Members.ForEach(i => probabilities[i] = allocated[k]);
+                    else
+                        probabilities[items[k].i] = allocated[k];
+                }
                 expected[(pool.Key, group.Key)] = allocated.Sum();
             }
         }
 
         var probes = candidates
-            .Select((c, i) => new Probe(c, probabilities[i],
-                RecheckDraw.Uniform($"{c.DecisionId}\n{c.Method}\n{c.Target}", version) < probabilities[i]))
+            .Select((c, i) =>
+            {
+                var drawn = RecheckDraw.Uniform($"{c.DecisionId}\n{c.Method}\n{c.Target}", version) < probabilities[i];
+                return bundles.TryGetValue(i, out var bundle)
+                    ? new Probe(c, probabilities[i] * bundle.Chance, drawn && bundle.Taken)
+                    : new Probe(c, probabilities[i], drawn);
+            })
             .ToList();
         return new ProbePlan(version, probes, expected);
+    }
+
+    /// <summary>An item of a bundle larger than the limit: whether the first step took it, the chance of that, and what the second step needs.</summary>
+    private sealed record Bundled(bool Taken, double Chance, double Value, List<int> Members);
+
+    // Per judge and method, since the limit is on what one judge is asked. The order within a bundle is a hash of its own, so the second step's draw of an item says nothing about it.
+    private static Dictionary<int, Bundled> TakeFromBundles(IReadOnlyList<ProbeCandidate> candidates, int most, string version)
+    {
+        var bundled = new Dictionary<int, Bundled>();
+        var bundles = candidates.Select((c, i) => (c, i)).Where(x => x.c.BundleKey is not null)
+            .GroupBy(x => (x.c.Pool, x.c.Method, x.c.Target, x.c.BundleKey));
+        foreach (var bundle in bundles.Where(b => b.Count() > most))
+        {
+            var members = bundle
+                .OrderBy(x => RecheckDraw.Uniform($"bundle\n{x.c.DecisionId}\n{x.c.Method}\n{x.c.Target}", version))
+                .ThenBy(x => x.c.DecisionId, StringComparer.Ordinal).ToList();
+            var value = members.Max(x => x.c.Value);
+            var indices = members.Select(x => x.i).ToList();
+            for (var k = 0; k < members.Count; k++)
+                bundled[members[k].i] = new(k < most, (double)most / members.Count, value, indices);
+        }
+        return bundled;
     }
 
     // The floor for every candidate first (down to what the budget affords), then the rest of the budget in proportion to
